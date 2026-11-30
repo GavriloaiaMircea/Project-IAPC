@@ -12,10 +12,10 @@ sources, search with safe filters, rerank the results.
 
 - **S1T1 PDF ingestion** (done, PR #1 merged): parse, structure-aware chunking with overlap, embed,
   store with metadata (`doc_id`, `version`, `source`, `page`, `chunk_index`, `checksum`) and stable `doc_id`.
-- **S2T1 Internet ingestion**: a web page, a remote PDF and one third-party repository's docs are
+- **S2T1 Internet ingestion** (done, PR #2 merged): a web page, a remote PDF and one third-party repository's docs are
   ingested; boilerplate (navigation, footers, cookie banners) removed; source URL and fetch date in
   metadata; one failed source is logged and does not stop the rest of the batch.
-- **S3T1 Safe metadata filtering**: URL parameters parsed into a validated filter object, raw strings
+- **S3T1 Safe metadata filtering** (implemented in `retrieval-pre`, PR not merged yet): URL parameters parsed into a validated filter object, raw strings
   never reach the vector DB; only whitelisted fields and operators; invalid filter returns 400
   listing the valid fields; AND/OR filters work, demonstrated by a committed Postman collection;
   a null filter falls through to the standard flow.
@@ -34,6 +34,12 @@ configuration documented, errors and key events logged, README updated, merged t
 - `doc_id` comes from the file name; same name + different content returns 409 (update is S1T2,
   not in scope).
 - Chunks never cross page boundaries (exact page metadata).
+- Search filters (S3T1): `GET /search?q=..&k=..&filter=<field>:<op>:<value>&match=all|any` on
+  port 8083; whitelist in `FilterField`, expression built with `FilterExpressionBuilder`, never the
+  text parser. `retrieval-pre` only reads `vector_store` (`initialize-schema: false`).
+- Search query and relevance (S3T1): `QueryValidator` normalizes `q` and rejects non-questions with
+  simple deterministic rules (no ML); `app.search.min-score` = 0.5 was measured (relevant top-1
+  0.558-0.795, irrelevant 0.396-0.473, table in README). S4T1 must call with `minScore=0` for a full top-20.
 - Module names follow the reference architecture: `ingest-static` (S1), `ingest-dynamic` (S2),
   `retrieval-pre` (S3), `retrieval-post` (S4). `eureka-server` and `api-gateway` are optional extras.
 
