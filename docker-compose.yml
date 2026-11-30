@@ -24,6 +24,27 @@ services:
     volumes:
       - ollama:/root/.ollama
 
+  # S4T1 cross-encoder: Hugging Face text-embeddings-inference (CPU build) serving a BGE reranker.
+  # Image tag and model revision are pinned (see README); the model is downloaded on the first
+  # start into the "reranker" volume. No API key.
+  reranker:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4
+    container_name: edupulse-reranker
+    command:
+      - --model-id
+      - ${RERANKER_MODEL:-BAAI/bge-reranker-base}
+      - --revision
+      - ${RERANKER_REVISION:-2cfc18c9415c912f9d8155881c133215df768a70}
+      # Tokens per batch (TEI default 16384). Lower it for the larger bge-reranker-v2-m3 on a
+      # Docker VM with little memory: its warm-up is otherwise killed (exit 137).
+      - --max-batch-tokens
+      - ${RERANKER_MAX_BATCH_TOKENS:-16384}
+    ports:
+      - "127.0.0.1:${RERANKER_PORT:-8090}:80"
+    volumes:
+      - reranker:/data
+
 volumes:
   pgdata:
   ollama:
+  reranker:
