@@ -11,7 +11,7 @@ filters, rerank the results.
 | S1T1 | PDF ingestion: parse, structure-aware chunking with overlap, embed, store with metadata and a stable `doc_id` | `ingest-static` | done |
 | S2T1 | Internet ingestion: web pages, remote PDFs and repository docs, boilerplate removed, source URL and fetch date in metadata, failed sources do not stop a batch | `ingest-dynamic` | done |
 | S3T1 | Safe metadata filtering: URL parameters parsed into a validated filter object, whitelisted fields and operators, 400 with the valid fields, AND/OR, Postman collection | `retrieval-pre` | done |
-| S4T1 | Reranker: wider top-N reranked to top-k with a cross-encoder, measured on a golden set | `retrieval-post` | todo |
+| S4T1 | Reranker: wider top-N reranked to top-k with a cross-encoder, measured on a golden set, pinned model, original order kept when the reranker fails | `retrieval-post` | done |
 
 ## Architecture
 
@@ -21,35 +21,41 @@ filters, rerank the results.
 - `ingest-dynamic`: internet ingestion service (port 8082)
 - `retrieval-pre`: semantic search with safe metadata filters (port 8083); reads the vector store,
   never changes it
+- `retrieval-post`: reranked search (port 8084); takes the top-N from `retrieval-pre` over HTTP and
+  reorders it with a cross-encoder down to top-k
 - PostgreSQL + pgvector: vectors and metadata (table `vector_store`, HNSW index, cosine distance),
   shared by all services; the table is created by `ingest-static`
 - Ollama: local embedding model, called through Spring AI
+- Reranker: Hugging Face text-embeddings-inference (CPU) serving a BGE cross-encoder (port 8090)
 - Planned: `eureka-server` (service registry) and `api-gateway` (single public entry point, port 8080)
 
 ## Stack
 
 Java 21, Spring Boot 4.0, Spring AI 2.0, PostgreSQL 17 with pgvector, Ollama, PDFBox, jsoup,
-Docker Compose.
+text-embeddings-inference (BGE reranker), Docker Compose.
 
 ## Running locally
 
 Requirements: JDK 21 and Docker Desktop. Maven is not needed, the wrapper (`mvnw`) downloads it.
 
 1. Copy `.env.example` to `.env` and set `POSTGRES_PASSWORD`.
-2. Start the database and the embedding model:
+2. Start the database, the embedding model and the reranker (the reranker downloads its model,
+   about 1.1 GB, on the first start):
    ```
    docker compose up -d
    ```
 3. Start a service (the first start downloads the embedding model, about 270 MB). `-am` also
-   builds `ingest-common`, which every service depends on:
+   builds `ingest-common`, which the ingestion and search services depend on:
    ```
    ./mvnw -pl ingest-static -am spring-boot:run
    ./mvnw -pl ingest-dynamic -am spring-boot:run
    ./mvnw -pl retrieval-pre -am spring-boot:run
+   ./mvnw -pl retrieval-post -am spring-boot:run
    ```
    The services can run at the same time, each in its own terminal. Start `ingest-static` at
-   least once before `retrieval-pre`: it creates the `vector_store` table.
-4. Check they are up: `curl localhost:8081/actuator/health` (8082, 8083 for the others)
+   least once before `retrieval-pre`: it creates the `vector_store` table. `retrieval-post`
+   needs `retrieval-pre` (and the reranker) running.
+4. Check they are up: `curl localhost:8081/actuator/health` (8082, 8083, 8084 for the others)
 
 ## Configuration
 
@@ -76,9 +82,23 @@ needed: embeddings run locally and public GitHub READMEs are read without a toke
 | `APP_SEARCH_MAX_QUERY_LENGTH` | `1000` | retrieval | Longest accepted query text `q`, in characters |
 | `APP_SEARCH_MIN_SCORE` | `0.5` | retrieval | Minimum similarity (0 to 1) of a returned chunk; `0` keeps every chunk. Measured, see S3T1 |
 | `APP_SEARCH_MIN_QUERY_LETTERS` | `3` | retrieval | Letters a query needs after normalization |
+| `RERANKER_MODEL` | `BAAI/bge-reranker-base` | compose, post | Cross-encoder served by the `reranker` container (also shown in responses) |
+| `RERANKER_REVISION` | `2cfc18c9415c912f9d8155881c133215df768a70` | compose | Pinned Hugging Face commit of the model; change it together with `RERANKER_MODEL` |
+| `RERANKER_PORT` | `8090` | compose | Host port of the reranker |
+| `RERANKER_MAX_BATCH_TOKENS` | `16384` | compose | Tokens per batch in TEI; `4096` for `bge-reranker-v2-m3` on a Docker VM with 8 GB |
+| `RETRIEVAL_PRE_URL` | `http://localhost:8083` | post | Where the candidates come from |
+| `RERANKER_URL` | `http://localhost:8090` | post | text-embeddings-inference base URL |
+| `APP_RERANK_DEFAULT_K` | `5` | post | Chunks returned when `k` is not given |
+| `APP_RERANK_DEFAULT_N` | `10` | post | Candidates when `n` is not given (measured, see S4T1) |
+| `APP_RERANK_MAX_N` | `20` | post | Largest `n`; must not exceed `APP_SEARCH_MAX_K` of retrieval-pre |
+| `APP_RERANK_TIMEOUT` | `5s` | post | After this the reranker is given up and the original order is returned |
+| `APP_RERANK_RETRIEVAL_TIMEOUT` | `30s` | post | Time allowed for retrieval-pre (it embeds the query) |
+| `APP_RERANK_CONNECT_TIMEOUT` | `2s` | post | Time allowed to open a connection to either service |
+| `APP_EVAL_GOLDEN_SET` | `classpath:eval/golden-set.json` | post | Golden set used by `POST /eval` (a `file:` path also works) |
 
-The small-talk words that are rejected as a query on their own are a list in
-`retrieval-pre/src/main/resources/application.yaml` (`app.search.small-talk`).
+The small-talk words that are rejected as a query on their own, and the acronyms accepted
+although they are shorter than 3 letters, are lists in
+`retrieval-pre/src/main/resources/application.yaml` (`app.search.small-talk`, `app.search.short-terms`).
 
 ## S1T1: PDF ingestion
 
@@ -387,7 +407,7 @@ space, drop a word equal to the one before it (ignoring case, diacritics and pun
 | no letters | `???`, `12345`, `!!!` | `72 hours` | `The query contains no letters; ask a question in words` |
 | one character repeated | `kkkkkk`, `aaaaaa` (more than half of the characters are in runs of 4+ equal characters) | `bookkeeping`, `Mississippi`, `hmmmm what is gdpr` | `The query is mostly one character repeated (like 'kkkkkk')` |
 | one word repeated | `salut salut`, `a a a a` (after normalization one word is left and it is too short or small talk) | `breach breach breach` → searched as `breach` | `The query only repeats the word 'salut'` |
-| too short | `ab`, `x?` (fewer than `APP_SEARCH_MIN_QUERY_LETTERS`, default 3 letters) | `GDPR`, `RAG?` | `The query is too short: at least 3 letters are needed` |
+| too short | `ab`, `x?` (fewer than `APP_SEARCH_MIN_QUERY_LETTERS`, default 3 letters) | `GDPR`, `RAG?`, and the acronyms of `app.search.short-terms`: `AI`, `ai?`, `HR`, `AI ML` | `The query is too short: at least 3 letters are needed` |
 | only small talk | `salut`, `Salut, ce faci?`, `Bună ziua!`, `Hi, how are you?`, `thanks` | `salut, cât timp se păstrează notele?`, `test results retention` | `The query is only a greeting or small talk; ask a question about the documents` |
 
 The small-talk words and phrases are listed in `application.yaml` (`app.search.small-talk`,
@@ -439,8 +459,8 @@ Notes:
 - Questions in Romanian score low against these English documents (e.g. "cât timp se păstrează
   notele": top-1 0.505, from an unrelated arXiv chunk), so they are close to the threshold and
   their results are unreliable; cross-lingual search is out of scope for S3T1.
-- S4T1 (reranker) needs a full top-20: it should call with `minScore=0` (or set
-  `APP_SEARCH_MIN_SCORE=0`) and apply its own cut after reranking.
+- S4T1 (`retrieval-post`) calls with `minScore=0` to get the full top-N and cuts to k after
+  reranking.
 
 ### Postman
 
@@ -479,21 +499,241 @@ With the three sample PDFs (22 chunks, `APP_CHUNK_SIZE=300`) and the S2T1 web so
 | irrelevant | `best pizza recipe`, `weather in Brasov` | `200`, `count: 0` |
 | relevant | `how long are exam results kept` | 3 chunks, best from retention-schedule-table.pdf (0.647) |
 
+## S4T1: Reranker
+
+`retrieval-post` returns better ordered chunks: it takes a wider top-N from `retrieval-pre` and
+reorders it with a cross-encoder, which reads the question and each chunk together instead of
+comparing two independent vectors.
+
+### Architecture
+
+```
+client ──GET /search?q&k&n&filter&match&rerank──▶ retrieval-post :8084
+                                                     │ 1. GET /search?q&k=N&minScore=0&filter&match
+                                                     ▼
+                                                  retrieval-pre :8083 ──▶ Ollama (embed q) + pgvector (top-N)
+                                                     │ 2. POST /rerank {"query", "texts": [N chunks], "raw_scores": false}
+                                                     ▼
+                                                  reranker :8090 (text-embeddings-inference, BGE cross-encoder)
+                                                     │ 3. sort by rerank score, keep k
+                                                     ▼
+                                                  response: k chunks with score, rerankScore, originalRank, latencies
+```
+
+1. **Candidates** (`RetrievalPreClient`, Spring `RestClient`): `retrieval-pre` is called with
+   `k=N` and `minScore=0` (no threshold, so the reranker sees the full top-N); `q`, `filter` and
+   `match` are passed on as encoded URI variables. The query and filter validation of S3T1 is
+   reused: a `400` problem of `retrieval-pre` is returned to the client unchanged (same title,
+   detail, `errors`, `allowedFields`, `syntax`). If `retrieval-pre` is down, times out or fails
+   (5xx), the answer is `503 Retrieval unavailable` with the reason.
+2. **Rerank** (`RerankerClient`): `POST {RERANKER_URL}/rerank` with the normalized query and the
+   N chunk texts (`truncate: true`, so a chunk longer than the model's 512 tokens is cut instead of
+   failing). The answer must contain exactly one finite score per text with distinct, valid
+   indexes; anything else counts as an invalid answer.
+3. **Order** (`RerankService`): highest rerank score first, equal scores keep their vector order,
+   cut to k. Every chunk keeps its vector `score` and gets `rerankScore` and `originalRank`, so a
+   demo shows how the order changed.
+4. **Log**: one line per request with the query, n, k, filter, whether it was reranked and the
+   latencies; `WARN` when the reranker failed, with the reason.
+
+### Fallback
+
+If the reranker is down, takes longer than `APP_RERANK_TIMEOUT` (default 5 s) or returns
+something invalid, the request still succeeds: `200` with the original vector order cut to k,
+`"reranked": false` and `"rerankError"` with the reason, and a `WARN` line in the log:
+
+```
+WARN  RerankService : Reranker failed for q="What chatbot problem does ...", keeping the original order: reranker is not reachable at http://localhost:8090 (connection refused)
+```
+
+Reasons: `reranker is not reachable at … (connection refused)`, `reranker timed out after 5000 ms`,
+`reranker answered HTTP 413: …`, `reranker returned an invalid response (…)`,
+`reranker returned 1 scores for 3 texts`, `reranker returned index 7 for 3 texts`,
+`reranker returned index 0 twice`, `reranker returned an item without index or score`.
+A `retrieval-pre` failure is not hidden: without candidates there is nothing to return (`503`).
+
+### Model and pinned versions
+
+| Component | Pinned to | Why |
+|-----------|-----------|-----|
+| Image | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4` (digest `sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d`) | Last patch of 1.9, released 2026-09-15; `cpu-1.10.0` was only 5 days old, `latest` is never used |
+| Model (default) | `BAAI/bge-reranker-base`, revision `2cfc18c9415c912f9d8155881c133215df768a70` | Fast on CPU, measured gain within the 5 s timeout |
+| Model (alternative) | `BAAI/bge-reranker-v2-m3`, revision `953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e` | Multilingual and much better on the golden set, but 6–16 s per request on CPU |
+
+The container is started with `--model-id ${RERANKER_MODEL} --revision ${RERANKER_REVISION}`, so a
+model change on Hugging Face never changes the results. `GET localhost:8090/info` shows what is
+loaded (`model_id`, `model_sha`, `version`); `POST /eval` copies it into its report. Switching to
+v2-m3 (about 2.3 GB; the warm-up needs smaller batches on an 8 GB Docker VM):
+
+```
+RERANKER_MODEL=BAAI/bge-reranker-v2-m3 RERANKER_REVISION=953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e RERANKER_MAX_BATCH_TOKENS=4096 docker compose up -d reranker
+APP_RERANK_TIMEOUT=60s RERANKER_MODEL=BAAI/bge-reranker-v2-m3 ./mvnw -pl retrieval-post -am spring-boot:run
+```
+
+### API
+
+`GET /search?q=<text>&k=<1..n>&n=<1..20>&filter=<field>:<op>:<value>&match=all|any&rerank=true|false`
+
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| `q` | – | Question, validated by `retrieval-pre` |
+| `n` | `10` (`APP_RERANK_DEFAULT_N`) | Candidates taken from `retrieval-pre`, 1 to 20 (its maximum `k`) |
+| `k` | `5`, or `n` when smaller | Chunks returned, `1 <= k <= n` |
+| `filter`, `match` | – | Passed on to `retrieval-pre` (S3T1 syntax and whitelist) |
+| `rerank` | `true` | `false` keeps the vector order (baseline for demos and the evaluation); the reranker is not called |
+
+Any other parameter returns `400` (e.g. `minScore`: the cut happens after reranking, through `k`).
+
+```
+curl -G localhost:8084/search --data-urlencode "q=What chatbot problem does retrieval-augmented generation help to reduce?" -d k=3
+curl -G localhost:8084/search --data-urlencode "q=What chatbot problem does retrieval-augmented generation help to reduce?" -d k=3 -d rerank=false
+curl -G localhost:8084/search --data-urlencode "q=How long does the university keep security camera recordings?" -d k=3 --data-urlencode "filter=source:eq:retention-schedule-table.pdf"
+```
+
+Response (`200`, shortened). The best chunk was 10th in the vector order:
+
+```
+{"query":"What chatbot problem does retrieval-augmented generation help to reduce?","filter":null,"k":3,"n":10,
+ "rerank":true,"reranked":true,"model":"BAAI/bge-reranker-base","candidates":10,"count":3,
+ "latencyMs":{"search":57,"rerank":2739,"total":2796},
+ "results":[{"rank":1,"originalRank":10,"content":"... This method helps reduce AI hallucinations ...","score":0.639,"rerankScore":0.996,"doc_id":"doc-b43f8e16786a1aa9","source":"en.wikipedia.org/wiki/Retrieval-augmented_generation","page":1,"chunk_index":1,"source_url":"https://en.wikipedia.org/wiki/Retrieval-augmented_generation"},
+            {"rank":2,"originalRank":1,"score":0.757,"rerankScore":0.876, ...},
+            {"rank":3,"originalRank":2,"score":0.681,"rerankScore":0.078, ...}]}
+```
+
+`originalQuery` appears when `retrieval-pre` normalized the query; `rerankError` only after a
+reranker failure; `model` and `latencyMs.rerank` only when the reranker was called; `rerankScore`
+only on reranked chunks. Errors: `400 Invalid request` (`k`, `n`, `rerank`, unknown parameter),
+`400` problems of `retrieval-pre` passed on unchanged, `503 Retrieval unavailable`.
+
+### Golden set
+
+`retrieval-post/src/main/resources/eval/golden-set.json`: 30 English questions about the stable
+sources (the three sample PDFs, the Wikipedia RAG article, the RAG paper on arXiv and the pgvector
+README): 7 `direct` (the document's own words) and 23 `paraphrased` (other words, e.g. "security
+camera recordings" for "CCTV footage", "a person took back their consent" for "withdrawal").
+
+Relevance is marked by **source + a phrase of the answer**, never by `chunk_index`, so the set
+survives a change of chunk size; a chunk is relevant when it matches any criterion of its question
+(case and line breaks ignored):
+
+```
+{"id": "q02", "type": "paraphrased", "question": "How long does the university keep security camera recordings?",
+ "relevant": [{ "source": "retention-schedule-table.pdf", "contains": "CCTV footage 30 days" }]}
+```
+
+The set was written from the documents before any measurement and not changed afterwards; every
+criterion was only checked to match at least one stored chunk.
+
+### Evaluation
+
+`POST /eval?n=10` (needs `retrieval-pre` and the reranker running) searches every question twice,
+`rerank=false` and `rerank=true`, through the same service as `GET /search`, each time with `k = n`
+so the full order is known, and returns:
+
+- **MRR@k**: mean of `1/rank` of the first relevant chunk (0 when it is not in the top k);
+- **recall@k**: share of questions with a relevant chunk in the top k (the criteria of a question
+  are alternatives, so this is the share of answered questions, also called hit rate);
+- **latency p50/p95** (nearest rank) of the whole request and of the reranker call alone, after one
+  uncounted warm-up request per variant;
+- `candidateRecall`: share of questions with a relevant chunk anywhere in the top-N (the most any
+  reordering can reach), per-type summary and per-question ranks, and the table below in `markdown`.
+
+```
+curl -X POST "localhost:8084/eval?n=10"
+```
+
+Raw reports: `retrieval-post/eval-results/` (one JSON file per model and N).
+
+### Results
+
+30 questions, 217 chunks (3 sample PDFs with `APP_CHUNK_SIZE=300` + the S2T1 web sources),
+k = 3 and 5, CPU only (Docker Desktop, 12 CPUs, 8 GB). The vector order is the same in every row;
+a relevant chunk is in the top-10 and in the top-20 for 28 of 30 questions (q21 and q23 are never
+found by the vector search, so no reranker can fix them).
+
+| Variant | MRR@3 | recall@3 | MRR@5 | recall@5 | request p50 ms | request p95 ms | reranker p50 ms | reranker p95 ms |
+|---------|------:|------:|------:|------:|------:|------:|------:|------:|
+| vector order (no rerank) | 0.672 | 0.833 | 0.681 | 0.867 | 51 | 70 | – | – |
+| **bge-reranker-base, N=10 (default)** | **0.700** | **0.867** | **0.715** | **0.933** | 897 | 2203 | 868 | 2168 |
+| bge-reranker-base, N=20 | 0.639 | 0.833 | 0.654 | 0.900 | 2518 | 3923 | 2488 | 3891 |
+| bge-reranker-v2-m3, N=10 | 0.900 | 0.933 | 0.900 | 0.933 | 5832 | 15060 | 5800 | 15018 |
+| bge-reranker-v2-m3, N=20 | 0.883 | 0.900 | 0.883 | 0.900 | 15987 | 30713 | 15955 | 30679 |
+
+By question type (k=5, N=10):
+
+| Type | Questions | MRR@5 vector | MRR@5 base | MRR@5 v2-m3 | recall@5 vector | recall@5 base | recall@5 v2-m3 |
+|------|------:|------:|------:|------:|------:|------:|------:|
+| direct | 7 | 0.833 | 0.814 | 0.929 | 1.000 | 1.000 | 1.000 |
+| paraphrased | 23 | 0.634 | 0.685 | 0.891 | 0.826 | 0.913 | 0.913 |
+
+What the numbers say:
+
+- **The default (base, N=10) improves both metrics**: MRR@5 +0.034, recall@5 +0.067 (two more
+  questions answered in the top 5, e.g. "What chatbot problem does RAG help to reduce?" moves from
+  10th to 1st). The gain comes from the paraphrased questions; on direct questions the vector
+  search is already good and base slightly lowers MRR (e.g. q25 "HNSW index for cosine distance"
+  1st → 5th).
+- **A wider N is not better with the base model**: N=20 adds distractors, lowers MRR@5 below the
+  vector order (0.654 vs 0.681) and doubles the reranker time; recall@5 still rises (0.900).
+- **bge-reranker-v2-m3 is clearly better** (MRR@5 0.900, +0.22; 26 of 30 questions answered at
+  rank 1) but on CPU it costs 6 s (p50) to 15 s (p95) at N=10, more than the 5 s timeout, so with
+  the default timeout every request would fall back. It is the right choice with a GPU or when a
+  slower answer is acceptable (`APP_RERANK_TIMEOUT=60s`).
+- **Choice**: `bge-reranker-base` with N=10 as the default: measured gain on both metrics at about
+  0.9 s added latency (p50; 2.2 s p95). Added latency of the default: ~0.85 s p50, ~2.1 s p95 on
+  top of a ~50 ms vector search.
+- **Romanian questions** (not in the golden set, only a check with v2-m3): when the answer is among
+  the candidates the multilingual reranker moves it up ("Cine aprobă politica de protecție a
+  datelor?": the "approved by the management board" chunk 2nd → 1st; "Ce a constatat auditul
+  despre instruirea angajaților din IT?": "Finding A2: twelve employees in IT" 4th → 1st). When the
+  vector search does not find it at all ("Cât timp se păstrează înregistrările camerelor video?"),
+  the reranker cannot help and all rerank scores stay near 0. The embedding model, not the reranker,
+  limits cross-lingual search.
+
+### Postman
+
+`postman/retrieval-post.postman_collection.json` (10 requests, each with tests): reranked search,
+the same question with `rerank=false`, a filter (`source eq`) and an OR filter, an invalid query and
+an invalid filter (`400` passed on from `retrieval-pre`), `k > n`, `n = 21`, `k = 0` and
+`rerank=maybe` (`400`). Request 1 also accepts the fallback answer, so it can be run again with the
+reranker stopped (`docker stop edupulse-reranker`). `baseUrl` is `http://localhost:8084`.
+
+### End-to-end result
+
+With pgvector, Ollama and the reranker in Docker, `retrieval-pre` and `retrieval-post` running and
+the 217 chunks above:
+
+| Check | Result |
+|-------|--------|
+| `POST /eval` (base, N=10) | table above, 0 reranker failures, reproducible on a second run |
+| reranked vs `rerank=false` | "reduce AI hallucinations" chunk 10th → 1st; vector scores kept, `rerankScore` added |
+| filter `source:eq:retention-schedule-table.pdf` | 3 candidates, all from that file, reranked |
+| `q=salut salut`, `filter=author:eq:smith` | `400 Invalid query` / `400 Invalid filter` with the whitelist, from `retrieval-pre` |
+| `k=10&n=5` | `400 Invalid request` |
+| `q=AI` | `200` (allowed acronym, see S3T1) |
+| `docker stop edupulse-reranker` | `200`, `reranked: false`, `rerankError: reranker is not reachable at http://localhost:8090 (connection refused)`, original order, `WARN` logged; after `docker start` reranked again |
+| v2-m3 with the default 5 s timeout | `200`, `reranked: false`, `rerankError: reranker timed out after 5000 ms` |
+| `retrieval-pre` stopped | `503 Retrieval unavailable` |
+| Postman collection | 28 of 28 tests passed |
+
 ## Tests
 
 ```
 ./mvnw test
 ```
 
-Runs the tests of all modules (268 tests). They need neither Docker, Ollama nor internet access:
-`ingest-dynamic` tests serve their HTML pages, PDFs and a fake GitHub API from a local HTTP
-server on `127.0.0.1`; the vector store is mocked.
+Runs the tests of all modules (345 tests). They need neither Docker, Ollama, the reranker nor
+internet access: `ingest-dynamic` tests serve their HTML pages, PDFs and a fake GitHub API from a
+local HTTP server on `127.0.0.1`, `retrieval-post` tests replace `retrieval-pre` and the reranker
+with local HTTP servers the same way; the vector store is mocked.
 
 | Module | What is tested |
 |--------|----------------|
 | `ingest-common` | chunker, PDF parser, identifiers (file and URL `doc_id`), chunk metadata |
 | `ingest-static` | PDF ingestion service (incl. folder batch with a broken file) and REST controller |
 | `ingest-dynamic` | URL validation, fetching (redirect, 404, timeout, size limit, connection refused), format detection, HTML boilerplate removal, Markdown cleaning, GitHub README resolution, ingestion service (web page, remote PDF, README, skip unchanged, conflict, batch with failures), REST controller (201/200/400/409/422/502) |
-| `retrieval-pre` | whitelist (fields, types, operators, value formats, URLs with parentheses), filter parsing and validation (valid filters, unknown field or operator, operator not allowed for the type, invalid numbers, malformed syntax, too many filters or `in` values, injection attempts), conversion to `Filter.Expression` (AND, OR, `in`) and to the pgvector JSON path (hostile values stay literals), query validation (each rule with rejected and near-miss accepted cases, normalization), search service (threshold passed to the store, `0` keeps everything, null filter, hit mapping), REST controller (200 with and without filter, 400 for filters and queries without calling the store, `minScore`, 503) |
+| `retrieval-pre` | whitelist (fields, types, operators, value formats, URLs with parentheses), filter parsing and validation (valid filters, unknown field or operator, operator not allowed for the type, invalid numbers, malformed syntax, too many filters or `in` values, injection attempts), conversion to `Filter.Expression` (AND, OR, `in`) and to the pgvector JSON path (hostile values stay literals), query validation (each rule with rejected and near-miss accepted cases, normalization, allowed acronyms), search service (threshold passed to the store, `0` keeps everything, null filter, hit mapping), REST controller (200 with and without filter, 400 for filters and queries without calling the store, `minScore`, 503) |
+| `retrieval-post` | retrieval-pre client (top-N with `minScore=0`, encoded `q`/`filter`/`match`, 400 problem kept with all its fields, 5xx, connection refused, invalid body), reranker client (scores mapped back by index, request body, connection refused, timeout, HTTP error, non-JSON, too few scores, index out of range or repeated, missing score, `/info`), reranking (order by score, ties keep the vector order, cut to k, fewer candidates than k, zero candidates, `rerank=false` without calling the reranker, fallback on every failure), REST controller end to end against fake servers (200 reranked, defaults, filter passed on, fallback when the reranker is down / slow / invalid, 400 of retrieval-pre passed on unchanged, 503, validation of `k`, `n`, `rerank` and unknown parameters), MRR, recall and percentiles on hand-computed cases, golden set (20–30 English questions, criteria by source and phrase), evaluator (both orders, failures counted, report and table), `/eval` endpoint, application context |
 
 A single module: `./mvnw -pl ingest-dynamic -am test`.
