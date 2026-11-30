@@ -1,9 +1,15 @@
 package com.edupulse.ingeststatic.ingest;
 
-import com.edupulse.ingeststatic.chunk.StructureAwareChunker;
+import com.edupulse.ingestcommon.chunk.StructureAwareChunker;
+import com.edupulse.ingestcommon.document.ChunkMetadata;
+import com.edupulse.ingestcommon.document.ChunkRepository;
+import com.edupulse.ingestcommon.document.DocumentConflictException;
+import com.edupulse.ingestcommon.document.DocumentIdentity;
+import com.edupulse.ingestcommon.document.IngestionResult;
+import com.edupulse.ingestcommon.document.InvalidDocumentException;
+import com.edupulse.ingestcommon.pdf.PdfParser;
+import com.edupulse.ingestcommon.support.TestPdfs;
 import com.edupulse.ingeststatic.config.IngestionProperties;
-import com.edupulse.ingeststatic.pdf.PdfParser;
-import com.edupulse.ingeststatic.support.TestPdfs;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

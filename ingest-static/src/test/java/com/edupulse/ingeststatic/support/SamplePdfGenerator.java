@@ -19,7 +19,7 @@ import java.util.List;
  * <p>
  * Run from the project root (see README, "Sample PDFs"):
  * <pre>
- * ./mvnw -q -pl ingest-static test-compile dependency:build-classpath \
+ * ./mvnw -q -pl ingest-static -am test-compile dependency:build-classpath \
  *     -Dmdep.outputFile=target/cp.txt -Dmdep.includeScope=test
  * java -cp "ingest-static/target/test-classes;$(cat ingest-static/target/cp.txt)" \
  *     com.edupulse.ingeststatic.support.SamplePdfGenerator resources

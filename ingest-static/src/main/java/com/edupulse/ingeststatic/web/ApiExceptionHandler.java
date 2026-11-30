@@ -1,7 +1,7 @@
 package com.edupulse.ingeststatic.web;
 
-import com.edupulse.ingeststatic.ingest.DocumentConflictException;
-import com.edupulse.ingeststatic.ingest.InvalidDocumentException;
+import com.edupulse.ingestcommon.document.DocumentConflictException;
+import com.edupulse.ingestcommon.document.InvalidDocumentException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
