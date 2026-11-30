@@ -46,7 +46,8 @@ class SearchControllerTest {
                         .metadata(Map.of("doc_id", "doc-1", "source", "retention-schedule-table.pdf", "page", 1,
                                 "chunk_index", 0))
                         .build()));
-        SearchProperties properties = new SearchProperties(5, 20, 1000, 0.5, 3, QueryValidatorTest.SMALL_TALK);
+        SearchProperties properties = new SearchProperties(5, 20, 1000, 0.5, 3, QueryValidatorTest.SMALL_TALK,
+                QueryValidatorTest.SHORT_TERMS);
         SearchController controller = new SearchController(new SearchService(vectorStore),
                 new QueryValidator(properties), properties);
         mvc = MockMvcBuilders.standaloneSetup(controller)

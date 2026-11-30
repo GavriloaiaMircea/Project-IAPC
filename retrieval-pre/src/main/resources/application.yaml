@@ -69,6 +69,18 @@ app:
       - okay
       - test
       - testing
+    # Acronyms accepted although they are shorter than min-query-letters (matched ignoring case):
+    # a query made only of these ("AI", "HR?", "AI ML") is searched instead of rejected as too short.
+    short-terms:
+      - AI
+      - ML
+      - HR
+      - IT
+      - EU
+      - UE
+      - QA
+      - UI
+      - UX
 
 management:
   endpoints:
