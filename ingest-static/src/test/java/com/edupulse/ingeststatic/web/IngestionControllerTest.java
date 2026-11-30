@@ -1,8 +1,8 @@
 package com.edupulse.ingeststatic.web;
 
-import com.edupulse.ingeststatic.ingest.DocumentConflictException;
-import com.edupulse.ingeststatic.ingest.IngestionResult;
-import com.edupulse.ingeststatic.ingest.InvalidDocumentException;
+import com.edupulse.ingestcommon.document.DocumentConflictException;
+import com.edupulse.ingestcommon.document.IngestionResult;
+import com.edupulse.ingestcommon.document.InvalidDocumentException;
 import com.edupulse.ingeststatic.ingest.PdfIngestionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

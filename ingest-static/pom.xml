@@ -15,7 +15,7 @@
     <description>Story 1: static ingestion of PDF resources</description>
 
     <properties>
-        <pdfbox.version>3.0.7</pdfbox.version>
+        <spring-boot.run.skip>false</spring-boot.run.skip>
     </properties>
 
     <dependencies>
@@ -47,16 +47,21 @@
             <artifactId>spring-ai-starter-model-ollama</artifactId>
         </dependency>
 
-        <!-- PDF parsing -->
+        <!-- Shared chunking, PDF parsing, identifiers and metadata -->
         <dependency>
-            <groupId>org.apache.pdfbox</groupId>
-            <artifactId>pdfbox</artifactId>
-            <version>${pdfbox.version}</version>
+            <groupId>com.edupulse</groupId>
+            <artifactId>ingest-common</artifactId>
         </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.edupulse</groupId>
+            <artifactId>ingest-common</artifactId>
+            <type>test-jar</type>
             <scope>test</scope>
         </dependency>
     </dependencies>

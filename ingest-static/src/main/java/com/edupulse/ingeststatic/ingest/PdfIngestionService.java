@@ -1,10 +1,16 @@
 package com.edupulse.ingeststatic.ingest;
 
-import com.edupulse.ingeststatic.chunk.Chunk;
-import com.edupulse.ingeststatic.chunk.StructureAwareChunker;
+import com.edupulse.ingestcommon.chunk.Chunk;
+import com.edupulse.ingestcommon.chunk.PageText;
+import com.edupulse.ingestcommon.chunk.StructureAwareChunker;
+import com.edupulse.ingestcommon.document.ChunkDocuments;
+import com.edupulse.ingestcommon.document.ChunkRepository;
+import com.edupulse.ingestcommon.document.DocumentConflictException;
+import com.edupulse.ingestcommon.document.DocumentIdentity;
+import com.edupulse.ingestcommon.document.IngestionResult;
+import com.edupulse.ingestcommon.document.InvalidDocumentException;
+import com.edupulse.ingestcommon.pdf.PdfParser;
 import com.edupulse.ingeststatic.config.IngestionProperties;
-import com.edupulse.ingeststatic.pdf.PageText;
-import com.edupulse.ingeststatic.pdf.PdfParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
@@ -28,7 +34,6 @@ import java.util.stream.Stream;
 public class PdfIngestionService {
 
     private static final Logger log = LoggerFactory.getLogger(PdfIngestionService.class);
-    static final int INITIAL_VERSION = 1;
 
     private final PdfParser parser;
     private final StructureAwareChunker chunker;
@@ -71,9 +76,7 @@ public class PdfIngestionService {
             throw new InvalidDocumentException("No extractable text in " + sourceName + " (scanned PDF?)");
         }
 
-        List<Document> documents = chunks.stream()
-                .map(chunk -> toDocument(chunk, docId, sourceName, checksum))
-                .toList();
+        List<Document> documents = ChunkDocuments.toDocuments(docId, sourceName, checksum, chunks, Map.of());
         long start = System.currentTimeMillis();
         vectorStore.add(documents);
         log.info("Ingested {} ({}): {} pages, {} chunks in {} ms",
@@ -112,20 +115,5 @@ public class PdfIngestionService {
         }
         log.info("Folder ingestion finished: {} files", results.size());
         return results;
-    }
-
-    private static Document toDocument(Chunk chunk, String docId, String sourceName, String checksum) {
-        Map<String, Object> metadata = Map.of(
-                ChunkMetadata.DOC_ID, docId,
-                ChunkMetadata.VERSION, INITIAL_VERSION,
-                ChunkMetadata.SOURCE, sourceName,
-                ChunkMetadata.PAGE, chunk.pageNumber(),
-                ChunkMetadata.CHUNK_INDEX, chunk.chunkIndex(),
-                ChunkMetadata.CHECKSUM, checksum);
-        return Document.builder()
-                .id(DocumentIdentity.chunkId(docId, INITIAL_VERSION, chunk.chunkIndex()).toString())
-                .text(chunk.text())
-                .metadata(metadata)
-                .build();
     }
 }

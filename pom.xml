@@ -15,20 +15,49 @@
     <version>0.0.1-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>EduPulse AI</name>
-    <description>IAPC project - Epic 1 RAG, Story 1: static ingestion</description>
+    <description>IAPC project - Epic 1 RAG: static and dynamic ingestion</description>
 
     <modules>
+        <module>ingest-common</module>
         <module>ingest-static</module>
+        <module>ingest-dynamic</module>
     </modules>
 
     <properties>
         <java.version>21</java.version>
         <spring-ai.version>2.0.1</spring-ai.version>
         <spring-cloud.version>2025.1.5</spring-cloud.version>
+        <pdfbox.version>3.0.7</pdfbox.version>
+        <jsoup.version>1.24.1</jsoup.version>
+        <!-- Only the application modules run with spring-boot:run (they set this to false) -->
+        <spring-boot.run.skip>true</spring-boot.run.skip>
     </properties>
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>com.edupulse</groupId>
+                <artifactId>ingest-common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <!-- Test helpers shared by the ingestion modules (e.g. in-memory PDFs) -->
+            <dependency>
+                <groupId>com.edupulse</groupId>
+                <artifactId>ingest-common</artifactId>
+                <version>${project.version}</version>
+                <type>test-jar</type>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.pdfbox</groupId>
+                <artifactId>pdfbox</artifactId>
+                <version>${pdfbox.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.jsoup</groupId>
+                <artifactId>jsoup</artifactId>
+                <version>${jsoup.version}</version>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
                 <artifactId>spring-cloud-dependencies</artifactId>

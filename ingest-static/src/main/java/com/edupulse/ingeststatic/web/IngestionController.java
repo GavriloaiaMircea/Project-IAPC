@@ -1,7 +1,7 @@
 package com.edupulse.ingeststatic.web;
 
-import com.edupulse.ingeststatic.ingest.IngestionResult;
-import com.edupulse.ingeststatic.ingest.InvalidDocumentException;
+import com.edupulse.ingestcommon.document.IngestionResult;
+import com.edupulse.ingestcommon.document.InvalidDocumentException;
 import com.edupulse.ingeststatic.ingest.PdfIngestionService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;

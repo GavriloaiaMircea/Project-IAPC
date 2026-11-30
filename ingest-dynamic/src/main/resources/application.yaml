@@ -1,0 +1,48 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: ingest-dynamic
+  # Local runs read the shared .env from the project root (never committed).
+  config:
+    import: optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/${POSTGRES_DB:edupulse}
+    username: ${POSTGRES_USER:edupulse}
+    password: ${POSTGRES_PASSWORD:}
+  ai:
+    model:
+      chat: none
+      embedding: ollama
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      init:
+        pull-model-strategy: when_missing
+      embedding:
+        options:
+          model: ${EMBEDDING_MODEL:nomic-embed-text}
+    # Same table and settings as ingest-static: both services write to one vector store.
+    vectorstore:
+      pgvector:
+        initialize-schema: true
+        table-name: vector_store
+        dimensions: ${EMBEDDING_DIMENSIONS:768}
+        index-type: hnsw
+        distance-type: cosine_distance
+
+app:
+  ingest:
+    chunk-size: ${APP_CHUNK_SIZE:1000}
+    chunk-overlap: ${APP_CHUNK_OVERLAP:150}
+    connect-timeout: ${APP_FETCH_CONNECT_TIMEOUT:5s}
+    fetch-timeout: ${APP_FETCH_TIMEOUT:30s}
+    max-content-size: ${APP_FETCH_MAX_SIZE:20MB}
+    user-agent: ${APP_FETCH_USER_AGENT:EduPulseIngest/0.1 (IAPC course project)}
+    github-api-url: ${APP_GITHUB_API_URL:https://api.github.com}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
