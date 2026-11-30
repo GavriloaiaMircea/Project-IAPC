@@ -1,4 +1,4 @@
-# EduPulse AI – RAG Ingestion
+# EduPulse AI – RAG Ingestion and Retrieval
 
 IAPC course project, Epic 1 (RAG). As a one-person team the project covers **Task 1 of every
 story**; together they form one path: ingest local PDFs and web sources, search with safe
@@ -10,7 +10,7 @@ filters, rerank the results.
 |------|-------------|--------|--------|
 | S1T1 | PDF ingestion: parse, structure-aware chunking with overlap, embed, store with metadata and a stable `doc_id` | `ingest-static` | done |
 | S2T1 | Internet ingestion: web pages, remote PDFs and repository docs, boilerplate removed, source URL and fetch date in metadata, failed sources do not stop a batch | `ingest-dynamic` | done |
-| S3T1 | Safe metadata filtering: validated filter object, whitelisted fields and operators, AND/OR | `retrieval-pre` | todo |
+| S3T1 | Safe metadata filtering: URL parameters parsed into a validated filter object, whitelisted fields and operators, 400 with the valid fields, AND/OR, Postman collection | `retrieval-pre` | done |
 | S4T1 | Reranker: wider top-N reranked to top-k with a cross-encoder, measured on a golden set | `retrieval-post` | todo |
 
 ## Architecture
@@ -19,8 +19,10 @@ filters, rerank the results.
   `doc_id`/checksum/chunk ids, metadata keys and the read-only chunk repository
 - `ingest-static`: PDF upload and folder ingestion service (port 8081)
 - `ingest-dynamic`: internet ingestion service (port 8082)
+- `retrieval-pre`: semantic search with safe metadata filters (port 8083); reads the vector store,
+  never changes it
 - PostgreSQL + pgvector: vectors and metadata (table `vector_store`, HNSW index, cosine distance),
-  shared by both ingestion services
+  shared by all services; the table is created by `ingest-static`
 - Ollama: local embedding model, called through Spring AI
 - Planned: `eureka-server` (service registry) and `api-gateway` (single public entry point, port 8080)
 
@@ -39,13 +41,15 @@ Requirements: JDK 21 and Docker Desktop. Maven is not needed, the wrapper (`mvnw
    docker compose up -d
    ```
 3. Start a service (the first start downloads the embedding model, about 270 MB). `-am` also
-   builds `ingest-common`, which both services depend on:
+   builds `ingest-common`, which every service depends on:
    ```
    ./mvnw -pl ingest-static -am spring-boot:run
    ./mvnw -pl ingest-dynamic -am spring-boot:run
+   ./mvnw -pl retrieval-pre -am spring-boot:run
    ```
-   The two services can run at the same time, each in its own terminal.
-4. Check they are up: `curl localhost:8081/actuator/health` and `curl localhost:8082/actuator/health`
+   The services can run at the same time, each in its own terminal. Start `ingest-static` at
+   least once before `retrieval-pre`: it creates the `vector_store` table.
+4. Check they are up: `curl localhost:8081/actuator/health` (8082, 8083 for the others)
 
 ## Configuration
 
@@ -54,19 +58,27 @@ needed: embeddings run locally and public GitHub READMEs are read without a toke
 
 | Variable | Default | Used by | Meaning |
 |----------|---------|---------|---------|
-| `POSTGRES_PASSWORD` | – (required) | both | Database password |
-| `POSTGRES_DB`, `POSTGRES_USER` | `edupulse` | both | Database name and user |
-| `DB_PORT` | `5433` | both | Host port of the pgvector container (5433 avoids a locally installed PostgreSQL) |
-| `EMBEDDING_MODEL` | `nomic-embed-text` | both | Ollama embedding model, pulled automatically if missing |
-| `EMBEDDING_DIMENSIONS` | `768` | both | Must match the model; changing the model means re-indexing |
-| `APP_CHUNK_SIZE` | `1000` | both | Maximum chunk length, in characters |
-| `APP_CHUNK_OVERLAP` | `150` | both | Characters repeated from the end of the previous chunk |
+| `POSTGRES_PASSWORD` | – (required) | all | Database password |
+| `POSTGRES_DB`, `POSTGRES_USER` | `edupulse` | all | Database name and user |
+| `DB_PORT` | `5433` | all | Host port of the pgvector container (5433 avoids a locally installed PostgreSQL) |
+| `EMBEDDING_MODEL` | `nomic-embed-text` | all | Ollama embedding model, pulled automatically if missing; search must use the model the chunks were ingested with |
+| `EMBEDDING_DIMENSIONS` | `768` | all | Must match the model; changing the model means re-indexing |
+| `APP_CHUNK_SIZE` | `1000` | static, dynamic | Maximum chunk length, in characters |
+| `APP_CHUNK_OVERLAP` | `150` | static, dynamic | Characters repeated from the end of the previous chunk |
 | `APP_RESOURCES_DIR` | `../resources` | static | Folder ingested by `POST /ingest/resources` |
 | `APP_FETCH_CONNECT_TIMEOUT` | `5s` | dynamic | Time allowed to open a connection to a source |
 | `APP_FETCH_TIMEOUT` | `30s` | dynamic | Time allowed for a whole download (headers and body) |
 | `APP_FETCH_MAX_SIZE` | `20MB` | dynamic | Larger responses are rejected while downloading |
 | `APP_FETCH_USER_AGENT` | `EduPulseIngest/0.1 (IAPC course project)` | dynamic | User-Agent sent to every source (some sites, e.g. Wikipedia, block anonymous clients) |
 | `APP_GITHUB_API_URL` | `https://api.github.com` | dynamic | GitHub REST API used to read repository READMEs |
+| `APP_SEARCH_DEFAULT_K` | `5` | retrieval | Chunks returned when `k` is not given |
+| `APP_SEARCH_MAX_K` | `20` | retrieval | Largest accepted `k` |
+| `APP_SEARCH_MAX_QUERY_LENGTH` | `1000` | retrieval | Longest accepted query text `q`, in characters |
+| `APP_SEARCH_MIN_SCORE` | `0.5` | retrieval | Minimum similarity (0 to 1) of a returned chunk; `0` keeps every chunk. Measured, see S3T1 |
+| `APP_SEARCH_MIN_QUERY_LETTERS` | `3` | retrieval | Letters a query needs after normalization |
+
+The small-talk words that are rejected as a query on their own are a list in
+`retrieval-pre/src/main/resources/application.yaml` (`app.search.small-talk`).
 
 ## S1T1: PDF ingestion
 
@@ -247,20 +259,241 @@ Boilerplate check: should print `0` (the phrase is in the raw GOV.UK page, in it
 docker exec edupulse-pgvector psql -U edupulse -d edupulse -c "SELECT count(*) FROM vector_store WHERE content ILIKE '%Accept additional cookies%'"
 ```
 
+## S3T1: Safe metadata filtering
+
+`retrieval-pre` runs a semantic search over the chunks stored by both ingestion services and
+can restrict it with metadata filters. It only reads `vector_store`
+(`initialize-schema: false`; the startup line "Initializing PGVectorStore schema" is printed by
+Spring AI anyway, but no DDL runs).
+
+### How it works
+
+Every parameter is checked before the query is embedded or the database is touched:
+
+1. **Validate the query** (`QueryValidator`): the text is normalized and obvious non-questions
+   are rejected with `400` (see [Query validation](#query-validation)).
+2. **Parse and validate the filter** (`FilterParser`): the URL parameters become a
+   `SearchFilter`, a list of typed conditions (`FieldCondition`: whitelisted field, operator,
+   values as `String` or `Integer`) joined by AND or OR. Every problem is collected; if there is
+   any, nothing is searched and the response is `400`.
+3. **Build the expression** (`FilterExpressions`): the Spring AI `Filter.Expression` is built with
+   `FilterExpressionBuilder` from the validated object. The text parser
+   (`FilterExpressionTextParser`) is never used and no strings are concatenated; field names
+   come from the whitelist enum, not from the request.
+4. **Search** (`SearchService`): `SearchRequest` with the normalized query, `topK`, the
+   expression and `similarityThreshold(minScore)`. A request without filter passes a `null`
+   expression: the standard similarity search. Chunks below the threshold are cut, so an
+   unrelated question returns `200` with `count: 0`.
+5. **Log**: every search logs the normalized query, `k`, the threshold, the filter in its
+   validated form, the result count and the top score; every rejected query or filter is
+   logged at `WARN` with the reason (control characters removed, long values shortened, so a
+   request cannot forge log lines).
+
+**Why raw strings cannot reach the database.** pgvector (Spring AI 2.0.1,
+`PgVectorFilterExpressionConverter`) turns the expression into a JSON path that is pasted into
+the SQL text: `metadata::jsonb @@ '$."source" == "a.pdf" && $."page" >= 2'::jsonpath`. The
+converter writes values as JSON (`"` and `\` escaped) and doubles `'`, which keeps a value inside
+its literal (`FilterExpressionsTest` checks this with hostile values and with the widest URL the
+whitelist accepts). That is the second line of defence. The first is the whitelist: only known
+fields and operators, numbers parsed as integers, and strings restricted to a per-field
+character set that never contains a quote (`"` or `'`), a backslash, whitespace other than a
+plain space in `source`, or a control character, so such values are rejected with `400` before
+any SQL is built.
+
+### API
+
+`GET /search?q=<text>&k=<1..20>&minScore=<0..1>&filter=<field>:<operator>:<value>&match=all|any`
+
+| Parameter | Required | Meaning |
+|-----------|----------|---------|
+| `q` | yes | Search text (at most 1000 characters), normalized and validated |
+| `k` | no, default `5` | Number of chunks, 1 to 20 |
+| `minScore` | no, default `0.5` (`APP_SEARCH_MIN_SCORE`) | Minimum similarity, 0 to 1 with at most 4 decimals; `0` turns the threshold off |
+| `filter` | no, repeatable (at most 10) | One condition: `<field>:<operator>:<value>`. Only the first two `:` separate the parts, so URLs work as values. For `in`, separate the values with `,` (at most 20) |
+| `match` | no, default `all` | `all` joins the conditions with AND, `any` with OR |
+
+Any other parameter (e.g. `source=a.pdf` instead of `filter=source:eq:a.pdf`) returns `400`
+rather than being silently ignored.
+
+Whitelisted fields and operators (names are case-sensitive):
+
+| Field | Type | Operators | Accepted values |
+|-------|------|-----------|-----------------|
+| `doc_id` | string | `eq`, `ne`, `in` | `doc-` + 16 lower-case hex digits |
+| `version` | number | `eq`, `ne`, `in`, `gt`, `gte`, `lt`, `lte` | whole number 0 to 999999999 |
+| `source` | string | `eq`, `ne`, `in` | up to 200 letters (diacritics included), digits, spaces and `. _ ~ ( ) + % / : -` (`:` for `host:port`) |
+| `page` | number | `eq`, `ne`, `in`, `gt`, `gte`, `lt`, `lte` | whole number 0 to 999999999 |
+| `chunk_index` | number | `eq`, `ne`, `in`, `gt`, `gte`, `lt`, `lte` | whole number 0 to 999999999 |
+| `checksum` | string | `eq`, `ne`, `in` | 64 lower-case hex digits |
+| `source_url` | string | `eq`, `ne`, `in` | `http(s)://` URL, up to 500 characters of letters, digits and `. _ ~ : / ? = & % + ( ) ! * ; @ # , -`, e.g. `https://en.wikipedia.org/wiki/Python_(programming_language)` |
+
+Limitation: in an `in` list the comma separates the values, so a `source_url` that contains a
+comma is filtered with `eq` (several `eq` filters with `match=any` replace `in`). Quotes,
+apostrophes, backslashes, spaces and control characters are never accepted in a URL.
+
+Examples:
+
+```
+# no filter (standard search)
+curl -G localhost:8083/search --data-urlencode "q=how long are invoices kept"
+# one file
+curl -G localhost:8083/search --data-urlencode "q=data protection" -d k=10 --data-urlencode "filter=source:eq:retention-schedule-table.pdf"
+# AND: page 2 or later of the policy
+curl -G localhost:8083/search --data-urlencode "q=data protection" -d k=10 --data-urlencode "filter=source:eq:data-protection-policy.pdf" --data-urlencode "filter=page:gte:2"
+# OR: either of two files
+curl -G localhost:8083/search --data-urlencode "q=audit findings and retention" -d k=10 --data-urlencode "filter=source:eq:retention-schedule-table.pdf" --data-urlencode "filter=source:eq:audit-report-two-columns.pdf" -d match=any
+# in, and a numeric range
+curl -G localhost:8083/search --data-urlencode "q=personal data" --data-urlencode "filter=source:in:data-protection-policy.pdf,audit-report-two-columns.pdf"
+curl -G localhost:8083/search --data-urlencode "q=data protection" --data-urlencode "filter=page:gte:2" --data-urlencode "filter=page:lte:5"
+# threshold off (every chunk, as the S4T1 reranker will need)
+curl -G localhost:8083/search --data-urlencode "q=data protection" -d k=20 -d minScore=0
+```
+
+Response (`200`). `query` is the normalized text that was searched; `originalQuery` is only
+present when normalization changed it. `filter` is the applied filter in its validated form,
+`null` without filter. `source_url` is only present for internet sources:
+
+```
+{"query":"breach notification","originalQuery":"breach  breach breach notification","k":3,"minScore":0.5,"filter":null,"count":3,
+ "results":[{"content":"...","score":0.652,"doc_id":"doc-de603175208b06a9","source":"data-protection-policy.pdf","page":2,"chunk_index":10}, ...]}
+```
+
+An invalid filter returns `400` as an RFC 9457 problem with every error, the whitelist and the
+syntax:
+
+```
+{"title":"Invalid filter","status":400,
+ "detail":"filter 'author:eq:smith': unknown field 'author'; allowed fields: doc_id, version, source, page, chunk_index, checksum, source_url",
+ "errors":["filter 'author:eq:smith': unknown field 'author'; ..."],
+ "allowedFields":[{"field":"doc_id","type":"string","operators":["eq","ne","in"],"format":"'doc-' followed by 16 lower-case hex digits"}, ...],
+ "allowedMatch":["all","any"],
+ "syntax":"filter=<field>:<operator>:<value> (repeatable; for 'in' separate values with ','), match=all|any"}
+```
+
+Other errors: `400` "Invalid query" (below), `400` "Invalid request" for an invalid `k` or
+`minScore`, `503` when the database or Ollama cannot be reached.
+
+### Query validation
+
+`QueryValidator` applies simple, deterministic rules (no gibberish heuristics, no model), in
+this order. Rejected queries are never embedded and never reach the database.
+
+**Normalization** (the normalized text is what gets searched): trim, collapse whitespace into one
+space, drop a word equal to the one before it (ignoring case, diacritics and punctuation):
+`"  breach   breach breach notification "` → `"breach notification"`.
+
+| Rule | Rejected (`400`, title `Invalid query`) | Accepted | `detail` |
+|------|-----------------------------------------|----------|----------|
+| no letters | `???`, `12345`, `!!!` | `72 hours` | `The query contains no letters; ask a question in words` |
+| one character repeated | `kkkkkk`, `aaaaaa` (more than half of the characters are in runs of 4+ equal characters) | `bookkeeping`, `Mississippi`, `hmmmm what is gdpr` | `The query is mostly one character repeated (like 'kkkkkk')` |
+| one word repeated | `salut salut`, `a a a a` (after normalization one word is left and it is too short or small talk) | `breach breach breach` → searched as `breach` | `The query only repeats the word 'salut'` |
+| too short | `ab`, `x?` (fewer than `APP_SEARCH_MIN_QUERY_LETTERS`, default 3 letters) | `GDPR`, `RAG?` | `The query is too short: at least 3 letters are needed` |
+| only small talk | `salut`, `Salut, ce faci?`, `Bună ziua!`, `Hi, how are you?`, `thanks` | `salut, cât timp se păstrează notele?`, `test results retention` | `The query is only a greeting or small talk; ask a question about the documents` |
+
+The small-talk words and phrases are listed in `application.yaml` (`app.search.small-talk`,
+Romanian and English: salut, buna, buna ziua, ce faci, multumesc, hello, hi, hey, how are you,
+thanks, ok, test…). A query is rejected only when it consists **exclusively** of them; they are
+matched ignoring case, diacritics and punctuation. An empty list turns this rule off.
+
+### Relevance threshold
+
+`app.search.min-score` (`APP_SEARCH_MIN_SCORE`, default **0.5**) is passed to
+`SearchRequest.similarityThreshold(...)`. The score is the cosine similarity
+(`1 - cosine distance`); pgvector only returns chunks above it. A request can override it with
+`minScore` (0 to 1); `0` turns it off.
+
+The default was measured, not guessed: each question was sent with `minScore=0&k=5` against
+the 3 sample PDFs and the 5 web sources (217 chunks), recording the score of the best and of the
+5th chunk:
+
+| Group | Question | top-1 | top-5 | Best source |
+|-------|----------|------:|------:|-------------|
+| relevant | how long are exam results kept | 0.647 | 0.564 | retention-schedule-table.pdf |
+| relevant | breach notification 72 hours | 0.753 | 0.591 | audit-report-two-columns.pdf |
+| relevant | what is retrieval augmented generation | 0.794 | 0.674 | Wikipedia (RAG) |
+| relevant | how to create an hnsw index in pgvector | 0.702 | 0.639 | github.com/pgvector/pgvector |
+| relevant | how long are invoices kept | 0.558 | 0.473 | audit-report-two-columns.pdf |
+| relevant | what did the audit find | 0.593 | 0.511 | audit-report-two-columns.pdf |
+| relevant | who is the data protection officer | 0.795 | 0.674 | data-protection-policy.pdf |
+| relevant | rights of individuals under data protection law | 0.778 | 0.690 | www.gov.uk/data-protection |
+| relevant | how does RAG combine a retriever with a generator | 0.677 | 0.619 | arxiv.org/pdf/2005.11401 |
+| relevant | how to use pgvector from java | 0.786 | 0.670 | pgvector-java README |
+| irrelevant | best pizza recipe | 0.428 | 0.400 | – |
+| irrelevant | football results yesterday | 0.469 | 0.461 | – |
+| irrelevant | weather in Brasov | 0.429 | 0.409 | – |
+| irrelevant | who won eurovision | 0.467 | 0.457 | – |
+| irrelevant | how to train a puppy | 0.473 | 0.445 | – |
+| irrelevant | cheap flights to paris | 0.396 | 0.359 | – |
+| irrelevant | guitar chords for beginners | 0.470 | 0.436 | – |
+| irrelevant | tesla stock price | 0.432 | 0.408 | – |
+
+Relevant questions have a top-1 between **0.558 and 0.795**, irrelevant ones between **0.396 and
+0.473**. `0.5` separates the two groups with a margin on both sides and stays closer to the
+irrelevant group, so it errs on the permissive side: it keeps every relevant question's best
+chunks and only trims the weakest tail (e.g. the 5th chunk of "how long are invoices kept",
+0.473). With `k=20` and `0.5`, relevant questions still get 4 to 20 chunks.
+
+Notes:
+- The scores depend on the embedding model (`nomic-embed-text`) and the corpus; after changing
+  either, measure again (the script used is a loop of `curl "…/search?k=5&minScore=0&q=…"`).
+- Questions in Romanian score low against these English documents (e.g. "cât timp se păstrează
+  notele": top-1 0.505, from an unrelated arXiv chunk), so they are close to the threshold and
+  their results are unreliable; cross-lingual search is out of scope for S3T1.
+- S4T1 (reranker) needs a full top-20: it should call with `minScore=0` (or set
+  `APP_SEARCH_MIN_SCORE=0`) and apply its own cut after reranking.
+
+### Postman
+
+`postman/retrieval-pre.postman_collection.json` (19 requests, each with tests):
+
+- filters: search without filter, simple filter, AND, OR, `in`, numeric range on `page`, a web
+  source by `source_url`, a `source_url` with parentheses (accepted, usually 0 chunks);
+- invalid filters (`400` with the whitelist): unknown field, operator not allowed for the type,
+  invalid number and `match`, injection attempt;
+- query validation: normalized query (`breach  breach breach notification`), and `400` for
+  `salut salut`, `kkkkkk`, `???` and `Salut, ce faci?`;
+- threshold: an irrelevant question (`best pizza recipe`, `200` with `count: 0`) and the same
+  question with `minScore=0`.
+
+Import: Postman → *Import* → choose the file. The collection variable `baseUrl` is
+`http://localhost:8083`. Ingest `resources/` first (`curl -X POST localhost:8081/ingest/resources`;
+request 7 also needs the S2T1 web sources), then *Run collection*.
+
+### End-to-end result
+
+With the three sample PDFs (22 chunks, `APP_CHUNK_SIZE=300`) and the S2T1 web sources ingested
+(217 chunks), default `minScore=0.5`:
+
+| Request | Applied | Result |
+|---------|---------|--------|
+| no filter | `null` | 5 chunks from the three PDFs |
+| simple | `source eq "retention-schedule-table.pdf"` | 2 chunks, all from that file (the 3rd is below 0.5) |
+| AND | `source eq "data-protection-policy.pdf" AND page gte 2` | 5 chunks, all page 2 of the policy |
+| OR | `source eq "retention-schedule-table.pdf" OR source eq "audit-report-two-columns.pdf"` | 8 chunks from both files (3 + 5) |
+| range | `page gte 2 AND page lte 5` | 5 chunks (policy page 2); with `minScore=0` 10 chunks, arXiv pages 2–5 included |
+| `source_url` | `source_url eq "https://www.gov.uk/data-protection"` | 3 chunks, all from GOV.UK |
+| URL with parentheses | `source_url eq "https://en.wikipedia.org/wiki/Python_(programming_language)"` | `200`, 0 chunks (not ingested) |
+| injection | `source:eq:x" \|\| $.page > 0 \|\| ...` | `400`, store not queried |
+| normalized query | `breach   breach breach notification` | searched as `breach notification`, 3 chunks |
+| rejected queries | `salut salut`, `kkkkkk`, `???`, `12345`, `ab`, `a a a a`, `Salut, ce faci?`, `Bună ziua` | `400 Invalid query`, nothing embedded |
+| irrelevant | `best pizza recipe`, `weather in Brasov` | `200`, `count: 0` |
+| relevant | `how long are exam results kept` | 3 chunks, best from retention-schedule-table.pdf (0.647) |
+
 ## Tests
 
 ```
 ./mvnw test
 ```
 
-Runs the tests of all modules (99 tests). They need neither Docker, Ollama nor internet access:
+Runs the tests of all modules (268 tests). They need neither Docker, Ollama nor internet access:
 `ingest-dynamic` tests serve their HTML pages, PDFs and a fake GitHub API from a local HTTP
-server on `127.0.0.1`, and mock the vector store.
+server on `127.0.0.1`; the vector store is mocked.
 
 | Module | What is tested |
 |--------|----------------|
 | `ingest-common` | chunker, PDF parser, identifiers (file and URL `doc_id`), chunk metadata |
 | `ingest-static` | PDF ingestion service (incl. folder batch with a broken file) and REST controller |
 | `ingest-dynamic` | URL validation, fetching (redirect, 404, timeout, size limit, connection refused), format detection, HTML boilerplate removal, Markdown cleaning, GitHub README resolution, ingestion service (web page, remote PDF, README, skip unchanged, conflict, batch with failures), REST controller (201/200/400/409/422/502) |
+| `retrieval-pre` | whitelist (fields, types, operators, value formats, URLs with parentheses), filter parsing and validation (valid filters, unknown field or operator, operator not allowed for the type, invalid numbers, malformed syntax, too many filters or `in` values, injection attempts), conversion to `Filter.Expression` (AND, OR, `in`) and to the pgvector JSON path (hostile values stay literals), query validation (each rule with rejected and near-miss accepted cases, normalization), search service (threshold passed to the store, `0` keeps everything, null filter, hit mapping), REST controller (200 with and without filter, 400 for filters and queries without calling the store, `minScore`, 503) |
 
 A single module: `./mvnw -pl ingest-dynamic -am test`.

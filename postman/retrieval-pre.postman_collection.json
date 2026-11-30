@@ -1,0 +1,597 @@
+{
+  "info": {
+    "name": "EduPulse retrieval-pre (S3T1 safe metadata filtering)",
+    "description": "Semantic search with whitelisted metadata filters. Start the containers, ingest resources/ with ingest-static (POST localhost:8081/ingest/resources), start retrieval-pre on port 8083, then run the collection. Each request has tests that check the status and that every returned chunk satisfies the filter.\n\nSyntax: filter=<field>:<operator>:<value> (repeatable), match=all (AND, default) or match=any (OR). For 'in', separate values with ','. The query q is normalized and validated first (no letters, too short, one word repeated, one character repeated, only small talk -> 400). Chunks below minScore (default from app.search.min-score, override with minScore=0..1) are not returned.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8083" }
+  ],
+  "item": [
+    {
+      "name": "1. Search without filter (standard flow)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('no filter applied', () => pm.expect(body.filter).to.be.null);",
+              "pm.test('at most k results', () => pm.expect(body.results.length).to.be.at.most(body.k));",
+              "pm.test('chunks carry metadata', () => body.results.forEach(r => {",
+              "  pm.expect(r).to.include.keys('content', 'score', 'doc_id', 'source', 'page', 'chunk_index');",
+              "}));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=how long are invoices kept&k=5",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "how long are invoices kept" },
+            { "key": "k", "value": "5" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "2. Simple filter: source eq",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('filter echoed in validated form', () => pm.expect(body.filter).to.eql('source eq \"retention-schedule-table.pdf\"'));",
+              "pm.test('has results', () => pm.expect(body.count).to.be.above(0));",
+              "pm.test('only chunks from that file', () => body.results.forEach(r => pm.expect(r.source).to.eql('retention-schedule-table.pdf')));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&k=10&filter=source:eq:retention-schedule-table.pdf",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "k", "value": "10" },
+            { "key": "filter", "value": "source:eq:retention-schedule-table.pdf" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "3. AND: source eq + page gte (match=all)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('conditions joined with AND', () => pm.expect(body.filter).to.eql('source eq \"data-protection-policy.pdf\" AND page gte 2'));",
+              "pm.test('has results', () => pm.expect(body.count).to.be.above(0));",
+              "pm.test('every chunk matches both conditions', () => body.results.forEach(r => {",
+              "  pm.expect(r.source).to.eql('data-protection-policy.pdf');",
+              "  pm.expect(r.page).to.be.at.least(2);",
+              "}));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&k=10&filter=source:eq:data-protection-policy.pdf&filter=page:gte:2&match=all",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "k", "value": "10" },
+            { "key": "filter", "value": "source:eq:data-protection-policy.pdf" },
+            { "key": "filter", "value": "page:gte:2" },
+            { "key": "match", "value": "all" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "4. OR: two sources (match=any)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "const allowed = ['retention-schedule-table.pdf', 'audit-report-two-columns.pdf'];",
+              "pm.test('conditions joined with OR', () => pm.expect(body.filter).to.eql('source eq \"retention-schedule-table.pdf\" OR source eq \"audit-report-two-columns.pdf\"'));",
+              "pm.test('every chunk comes from one of the two files', () => body.results.forEach(r => pm.expect(allowed).to.include(r.source)));",
+              "pm.test('both files are returned', () => pm.expect(new Set(body.results.map(r => r.source)).size).to.eql(2));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=audit findings and retention&k=10&filter=source:eq:retention-schedule-table.pdf&filter=source:eq:audit-report-two-columns.pdf&match=any",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "audit findings and retention" },
+            { "key": "k", "value": "10" },
+            { "key": "filter", "value": "source:eq:retention-schedule-table.pdf" },
+            { "key": "filter", "value": "source:eq:audit-report-two-columns.pdf" },
+            { "key": "match", "value": "any" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "5. in: list of sources",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "const allowed = ['data-protection-policy.pdf', 'audit-report-two-columns.pdf'];",
+              "pm.test('in list parsed', () => pm.expect(body.filter).to.eql('source in [\"data-protection-policy.pdf\", \"audit-report-two-columns.pdf\"]'));",
+              "pm.test('every chunk comes from a listed file', () => body.results.forEach(r => pm.expect(allowed).to.include(r.source)));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=personal data&k=10&filter=source:in:data-protection-policy.pdf,audit-report-two-columns.pdf",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "personal data" },
+            { "key": "k", "value": "10" },
+            { "key": "filter", "value": "source:in:data-protection-policy.pdf,audit-report-two-columns.pdf" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "6. Numeric range on page (gte + lte)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('range filter', () => pm.expect(body.filter).to.eql('page gte 2 AND page lte 5'));",
+              "pm.test('has results', () => pm.expect(body.count).to.be.above(0));",
+              "pm.test('every page in [2, 5]', () => body.results.forEach(r => pm.expect(r.page).to.be.within(2, 5)));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&k=10&filter=page:gte:2&filter=page:lte:5",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "k", "value": "10" },
+            { "key": "filter", "value": "page:gte:2" },
+            { "key": "filter", "value": "page:lte:5" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "7. Web source by source_url (needs ingest-dynamic data)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('only chunks from that URL', () => body.results.forEach(r => pm.expect(r.source_url).to.eql('https://www.gov.uk/data-protection')));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=your rights&k=5&filter=source_url:eq:https://www.gov.uk/data-protection",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "your rights" },
+            { "key": "k", "value": "5" },
+            { "key": "filter", "value": "source_url:eq:https://www.gov.uk/data-protection" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "8. Invalid: unknown field (400 with whitelist)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('problem detail', () => pm.expect(body.title).to.eql('Invalid filter'));",
+              "pm.test('lists the valid fields', () => pm.expect(body.allowedFields.map(f => f.field)).to.include.members(['doc_id', 'version', 'source', 'page', 'chunk_index', 'checksum', 'source_url']));",
+              "pm.test('lists the operators per field', () => pm.expect(body.allowedFields.find(f => f.field === 'source').operators).to.eql(['eq', 'ne', 'in']));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&filter=author:eq:smith",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "filter", "value": "author:eq:smith" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "9. Invalid: range operator on a string field (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "pm.test('explains the operator', () => pm.expect(pm.response.json().errors[0]).to.include(\"operator 'gt' is not allowed for string field 'source'\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&filter=source:gt:a.pdf",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "filter", "value": "source:gt:a.pdf" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "10. Invalid: number and match values (400, all errors listed)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "pm.test('both problems reported', () => pm.expect(pm.response.json().errors.length).to.eql(2));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&filter=page:gte:two&match=either",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "filter", "value": "page:gte:two" },
+            { "key": "match", "value": "either" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "11. Invalid: injection attempt (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "pm.test('value rejected by the character set', () => pm.expect(pm.response.json().errors[0]).to.include(\"value for 'source' must be\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&filter=source:eq:x%22 || $.page > 0 || $.source == %22y",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "filter", "value": "source:eq:x%22 || $.page > 0 || $.source == %22y" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "12. Filter on a source_url with parentheses (validation only, 200)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK (accepted by the whitelist)', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('URL kept as one literal', () => pm.expect(body.filter).to.eql('source_url eq \"https://en.wikipedia.org/wiki/Python_(programming_language)\"'));",
+              "pm.test('only chunks from that URL (none ingested, so usually empty)', () => body.results.forEach(r => pm.expect(r.source_url).to.eql('https://en.wikipedia.org/wiki/Python_(programming_language)')));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=python programming language&filter=source_url:eq:https://en.wikipedia.org/wiki/Python_(programming_language)",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "python programming language" },
+            { "key": "filter", "value": "source_url:eq:https://en.wikipedia.org/wiki/Python_(programming_language)" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "13. Query normalized (repeated words, extra spaces)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('searched text is normalized', () => pm.expect(body.query).to.eql('breach notification'));",
+              "pm.test('original text reported', () => pm.expect(body.originalQuery).to.eql('breach  breach breach notification'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=breach  breach breach notification&k=3",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "breach  breach breach notification" },
+            { "key": "k", "value": "3" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "14. Invalid query: 'salut salut' (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('problem detail', () => pm.expect(body.title).to.eql('Invalid query'));",
+              "pm.test('reason', () => pm.expect(body.detail).to.eql(\"The query only repeats the word 'salut'\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=salut salut",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "salut salut" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "15. Invalid query: 'kkkkkk' (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('problem detail', () => pm.expect(body.title).to.eql('Invalid query'));",
+              "pm.test('reason', () => pm.expect(body.detail).to.include('mostly one character repeated'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=kkkkkk",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "kkkkkk" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "16. Invalid query: '???' (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('problem detail', () => pm.expect(body.title).to.eql('Invalid query'));",
+              "pm.test('reason', () => pm.expect(body.detail).to.eql('The query contains no letters; ask a question in words'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=%3F%3F%3F",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "%3F%3F%3F" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "17. Invalid query: only small talk 'Salut, ce faci?' (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "pm.test('reason', () => pm.expect(pm.response.json().detail).to.include('only a greeting or small talk'));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=Salut, ce faci%3F",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "Salut, ce faci%3F" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "18. Irrelevant question: 200 with count 0 (below min-score)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK, not an error', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('nothing relevant enough', () => pm.expect(body.count).to.eql(0));",
+              "pm.test('threshold reported', () => pm.expect(body.minScore).to.be.above(0));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=best pizza recipe",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "best pizza recipe" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "19. Same question with minScore=0 (threshold off, e.g. for the S4T1 reranker)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('threshold off', () => pm.expect(body.minScore).to.eql(0));",
+              "pm.test('k chunks returned, all with low scores', () => {",
+              "  pm.expect(body.count).to.eql(body.k);",
+              "  body.results.forEach(r => pm.expect(r.score).to.be.below(0.5));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=best pizza recipe&k=3&minScore=0",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "best pizza recipe" },
+            { "key": "k", "value": "3" },
+            { "key": "minScore", "value": "0" }
+          ]
+        }
+      }
+    }
+  ]
+}
