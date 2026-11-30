@@ -14,10 +14,12 @@ import java.util.List;
  * @param minQueryLetters letters a query needs after normalization
  * @param smallTalk       greetings and small-talk words or phrases; a query made only of these is
  *                        rejected (matched without case and diacritics)
+ * @param shortTerms      acronyms accepted although they have fewer than {@code minQueryLetters}
+ *                        letters (e.g. AI, HR); a query made only of these passes the length rule
  */
 @ConfigurationProperties("app.search")
 public record SearchProperties(int defaultTopK, int maxTopK, int maxQueryLength, double minScore,
-                               int minQueryLetters, List<String> smallTalk) {
+                               int minQueryLetters, List<String> smallTalk, List<String> shortTerms) {
 
     public SearchProperties {
         if (maxTopK < 1 || defaultTopK < 1 || defaultTopK > maxTopK) {
@@ -30,5 +32,6 @@ public record SearchProperties(int defaultTopK, int maxTopK, int maxQueryLength,
             throw new IllegalArgumentException("app.search.min-query-letters must be at least 1");
         }
         smallTalk = smallTalk == null ? List.of() : List.copyOf(smallTalk);
+        shortTerms = shortTerms == null ? List.of() : List.copyOf(shortTerms);
     }
 }

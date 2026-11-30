@@ -21,7 +21,8 @@ import java.util.stream.Collectors;
  *   <li>no letters at all ({@code ???}, {@code 12345})</li>
  *   <li>mostly one character repeated 4+ times in a row ({@code kkkkkk}; {@code bookkeeping} passes)</li>
  *   <li>one word repeated and nothing else that counts ({@code salut salut}, {@code a a a a})</li>
- *   <li>fewer letters than {@code app.search.min-query-letters}</li>
+ *   <li>fewer letters than {@code app.search.min-query-letters}, unless every word is an acronym
+ *       from {@code app.search.short-terms} ({@code AI}, {@code HR?})</li>
  *   <li>only greetings / small talk from {@code app.search.small-talk} ({@code salut, ce faci?});
  *       a question that also contains other words passes</li>
  * </ol>
@@ -40,6 +41,7 @@ public class QueryValidator {
     private final int maxLength;
     private final int minLetters;
     private final Set<List<String>> smallTalk;
+    private final Set<String> shortTerms;
 
     public QueryValidator(SearchProperties properties) {
         this.maxLength = properties.maxQueryLength();
@@ -47,6 +49,9 @@ public class QueryValidator {
         this.smallTalk = properties.smallTalk().stream()
                 .map(QueryValidator::tokens)
                 .filter(phrase -> !phrase.isEmpty())
+                .collect(Collectors.toUnmodifiableSet());
+        this.shortTerms = properties.shortTerms().stream()
+                .flatMap(term -> tokens(term).stream())
                 .collect(Collectors.toUnmodifiableSet());
     }
 
@@ -75,10 +80,11 @@ public class QueryValidator {
             throw new InvalidQueryException("The query is mostly one character repeated (like 'kkkkkk')", raw);
         }
         boolean onlySmallTalk = isOnlySmallTalk(text);
-        if (words.size() > 1 && kept.size() == 1 && (letters < minLetters || onlySmallTalk)) {
+        boolean tooShort = letters < minLetters && !isOnlyShortTerms(text);
+        if (words.size() > 1 && kept.size() == 1 && (tooShort || onlySmallTalk)) {
             throw new InvalidQueryException("The query only repeats the word '" + LogText.of(kept.getFirst()) + "'", raw);
         }
-        if (letters < minLetters) {
+        if (tooShort) {
             throw new InvalidQueryException("The query is too short: at least " + minLetters + " letters are needed", raw);
         }
         if (onlySmallTalk) {
@@ -121,6 +127,12 @@ public class QueryValidator {
             i = j;
         }
         return chars.length > 0 && inRuns * 2 > chars.length;
+    }
+
+    /** True when every word is an allowed acronym ({@code AI}, {@code ai?}, {@code AI ML}). */
+    private boolean isOnlyShortTerms(String text) {
+        List<String> tokens = tokens(text);
+        return !tokens.isEmpty() && shortTerms.containsAll(tokens);
     }
 
     /** True when the whole text can be split into small-talk words and phrases. */

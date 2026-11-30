@@ -1,0 +1,367 @@
+{
+  "info": {
+    "name": "EduPulse retrieval-post (S4T1 reranker)",
+    "description": "Reranked search: retrieval-post takes the top-N candidates (default N=10) from retrieval-pre (minScore=0) and reorders them with a cross-encoder (text-embeddings-inference, BGE reranker) down to top-k. Start the containers (docker compose up -d: pgvector, ollama, reranker), ingest resources/ (POST localhost:8081/ingest/resources), start retrieval-pre (8083) and retrieval-post (8084), then run the collection.\n\nParameters: q, k (default 5), n (default 10), 1 <= k <= n <= 20, filter and match exactly as in retrieval-pre, rerank=true|false (default true). Errors of the query or the filter come from retrieval-pre and are passed on unchanged.\n\nFallback: stop the reranker (docker stop edupulse-reranker) and run request 1 again: it still answers 200 with reranked=false, rerankError and the original order (the test accepts both cases).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8084" }
+  ],
+  "item": [
+    {
+      "name": "1. Reranked search (n=10, k=5)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('rerank requested, k and n echoed', () => {",
+              "  pm.expect(body.rerank).to.be.true;",
+              "  pm.expect(body.k).to.eql(5);",
+              "  pm.expect(body.n).to.eql(10);",
+              "});",
+              "pm.test('at most k of at most n candidates', () => {",
+              "  pm.expect(body.count).to.be.at.most(body.k);",
+              "  pm.expect(body.candidates).to.be.at.most(body.n);",
+              "  pm.expect(body.results.length).to.eql(body.count);",
+              "});",
+              "pm.test('latency reported', () => {",
+              "  pm.expect(body.latencyMs.search).to.be.a('number');",
+              "  pm.expect(body.latencyMs.total).to.be.at.least(body.latencyMs.search);",
+              "});",
+              "pm.test('ranks are 1..count and every chunk keeps its vector rank and score', () => body.results.forEach((r, i) => {",
+              "  pm.expect(r.rank).to.eql(i + 1);",
+              "  pm.expect(r.originalRank).to.be.within(1, body.candidates);",
+              "  pm.expect(r.score).to.be.a('number');",
+              "  pm.expect(r).to.include.keys('content', 'doc_id', 'source', 'page', 'chunk_index');",
+              "}));",
+              "if (body.reranked) {",
+              "  pm.test('reranked: sorted by rerankScore, model named', () => {",
+              "    pm.expect(body.model).to.be.a('string');",
+              "    pm.expect(body.latencyMs.rerank).to.be.a('number');",
+              "    for (let i = 1; i < body.results.length; i++) {",
+              "      pm.expect(body.results[i - 1].rerankScore).to.be.at.least(body.results[i].rerankScore);",
+              "    }",
+              "  });",
+              "} else {",
+              "  pm.test('fallback: reason given and original order kept', () => {",
+              "    pm.expect(body.rerankError).to.be.a('string');",
+              "    body.results.forEach(r => pm.expect(r.originalRank).to.eql(r.rank));",
+              "  });",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=How long does the university keep security camera recordings?&k=5&n=10",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "How long does the university keep security camera recordings?" },
+            { "key": "k", "value": "5" },
+            { "key": "n", "value": "10" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "2. Same question without reranking (rerank=false)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('not reranked, no error, no model', () => {",
+              "  pm.expect(body.rerank).to.be.false;",
+              "  pm.expect(body.reranked).to.be.false;",
+              "  pm.expect(body).to.not.have.property('rerankError');",
+              "  pm.expect(body).to.not.have.property('model');",
+              "  pm.expect(body.latencyMs).to.not.have.property('rerank');",
+              "});",
+              "pm.test('vector order: rank equals originalRank, scores descending, no rerankScore', () => body.results.forEach((r, i) => {",
+              "  pm.expect(r.originalRank).to.eql(r.rank);",
+              "  pm.expect(r).to.not.have.property('rerankScore');",
+              "  if (i > 0) pm.expect(body.results[i - 1].score).to.be.at.least(r.score);",
+              "}));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=How long does the university keep security camera recordings?&k=5&n=10&rerank=false",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "How long does the university keep security camera recordings?" },
+            { "key": "k", "value": "5" },
+            { "key": "n", "value": "10" },
+            { "key": "rerank", "value": "false" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "3. Reranked search with a filter (source eq)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "pm.test('filter applied by retrieval-pre and echoed', () => pm.expect(body.filter).to.eql('source eq \"data-protection-policy.pdf\"'));",
+              "pm.test('has results', () => pm.expect(body.count).to.be.above(0));",
+              "pm.test('only chunks from that file', () => body.results.forEach(r => pm.expect(r.source).to.eql('data-protection-policy.pdf')));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=Are the people affected by a serious security incident told about it?&k=3&n=10&filter=source:eq:data-protection-policy.pdf",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "Are the people affected by a serious security incident told about it?" },
+            { "key": "k", "value": "3" },
+            { "key": "n", "value": "10" },
+            { "key": "filter", "value": "source:eq:data-protection-policy.pdf" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "4. OR filter (match=any) over two files",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "const body = pm.response.json();",
+              "const allowed = ['retention-schedule-table.pdf', 'audit-report-two-columns.pdf'];",
+              "pm.test('filter joined with OR', () => pm.expect(body.filter).to.include(' OR '));",
+              "pm.test('only chunks from the two files', () => body.results.forEach(r => pm.expect(allowed).to.include(r.source)));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=how long are payroll records kept&k=3&n=10&filter=source:eq:retention-schedule-table.pdf&filter=source:eq:audit-report-two-columns.pdf&match=any",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "how long are payroll records kept" },
+            { "key": "k", "value": "3" },
+            { "key": "n", "value": "10" },
+            { "key": "filter", "value": "source:eq:retention-schedule-table.pdf" },
+            { "key": "filter", "value": "source:eq:audit-report-two-columns.pdf" },
+            { "key": "match", "value": "any" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "5. Invalid query: 400 passed on from retrieval-pre",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('same problem as retrieval-pre', () => {",
+              "  pm.expect(body.title).to.eql('Invalid query');",
+              "  pm.expect(body.detail).to.include('salut');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=salut salut",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "salut salut" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "6. Invalid filter: 400 with the whitelist from retrieval-pre",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('filter problem with errors and allowed fields', () => {",
+              "  pm.expect(body.title).to.eql('Invalid filter');",
+              "  pm.expect(body.errors[0]).to.include(\"unknown field 'author'\");",
+              "  pm.expect(body.allowedFields.map(f => f.field)).to.include('source');",
+              "  pm.expect(body.allowedMatch).to.eql(['all', 'any']);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&filter=author:eq:smith",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "filter", "value": "author:eq:smith" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "7. k larger than n: 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "const body = pm.response.json();",
+              "pm.test('explains k <= n', () => {",
+              "  pm.expect(body.title).to.eql('Invalid request');",
+              "  pm.expect(body.detail).to.include(\"must not be larger than 'n'\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&k=10&n=5",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "k", "value": "10" },
+            { "key": "n", "value": "5" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "8. n above the maximum (21): 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "pm.test('names the range', () => pm.expect(pm.response.json().detail).to.eql(\"Parameter 'n' must be a whole number from 1 to 20\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&n=21",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "n", "value": "21" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "9. k = 0: 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "pm.test('names the range', () => pm.expect(pm.response.json().detail).to.eql(\"Parameter 'k' must be a whole number from 1 to 20\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&k=0",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "k", "value": "0" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "10. rerank neither true nor false: 400",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('400 Bad Request', () => pm.response.to.have.status(400));",
+              "pm.test('explains the values', () => pm.expect(pm.response.json().detail).to.eql(\"Parameter 'rerank' must be true or false\"));"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/search?q=data protection&rerank=maybe",
+          "host": ["{{baseUrl}}"],
+          "path": ["search"],
+          "query": [
+            { "key": "q", "value": "data protection" },
+            { "key": "rerank", "value": "maybe" }
+          ]
+        }
+      }
+    }
+  ]
+}

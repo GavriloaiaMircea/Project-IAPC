@@ -16,10 +16,13 @@ public class QueryValidatorTest {
     public static final List<String> SMALL_TALK = List.of("salut", "buna", "buna ziua", "ce faci", "ce mai faci",
             "multumesc", "hello", "hi", "hey", "how are you", "whats up", "thanks", "thank you", "ok", "test");
 
+    /** Shared with the controller test. */
+    public static final List<String> SHORT_TERMS = List.of("AI", "ML", "HR", "IT");
+
     private final QueryValidator validator = new QueryValidator(properties());
 
     static SearchProperties properties() {
-        return new SearchProperties(5, 20, 1000, 0.5, 3, SMALL_TALK);
+        return new SearchProperties(5, 20, 1000, 0.5, 3, SMALL_TALK, SHORT_TERMS);
     }
 
     // normalization
@@ -80,6 +83,30 @@ public class QueryValidatorTest {
         assertThat(validator.validate("RAG?").text()).isEqualTo("RAG?");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"AI", "ai?", "HR", "AI ML", "IT!"})
+    void acceptsAllowedAcronymsAlthoughTheyAreShort(String raw) {
+        assertThat(validator.validate(raw).text()).isEqualTo(raw);
+    }
+
+    @Test
+    void aRepeatedAcronymIsSearchedOnce() {
+        assertThat(validator.validate("AI AI").text()).isEqualTo("AI");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"XY", "ab?", "Z"})
+    void otherShortQueriesAreStillRejected(String raw) {
+        assertRejected(raw, "The query is too short: at least 3 letters are needed");
+    }
+
+    @Test
+    void acronymsCanBeTurnedOff() {
+        QueryValidator noAcronyms = new QueryValidator(new SearchProperties(5, 20, 1000, 0.5, 3, SMALL_TALK, List.of()));
+
+        assertThatThrownBy(() -> noAcronyms.validate("AI")).hasMessage("The query is too short: at least 3 letters are needed");
+    }
+
     // c) one word repeated
 
     @ParameterizedTest
@@ -127,7 +154,7 @@ public class QueryValidatorTest {
 
     @Test
     void smallTalkCheckCanBeTurnedOff() {
-        QueryValidator noList = new QueryValidator(new SearchProperties(5, 20, 1000, 0.5, 3, List.of()));
+        QueryValidator noList = new QueryValidator(new SearchProperties(5, 20, 1000, 0.5, 3, List.of(), SHORT_TERMS));
 
         assertThat(noList.validate("hello").text()).isEqualTo("hello");
     }

@@ -1,0 +1,197 @@
+{
+  "description": "S4T1 golden set. English questions about the stable sources: the three sample PDFs in resources/, the Wikipedia RAG article, the RAG paper (arXiv 2005.11401) and the pgvector README. A chunk is relevant when its source equals 'source' and its content contains 'contains' (case and whitespace ignored); a question may list several criteria and any of them is enough. Relevance is never marked by chunk_index, so the set survives a change of chunk size. Written from the documents before any measurement and not tuned afterwards. 'paraphrased' questions use other words than the document; 'direct' questions reuse its words.",
+  "questions": [
+    {
+      "id": "q01",
+      "type": "direct",
+      "question": "How long are exam results kept?",
+      "relevant": [{ "source": "retention-schedule-table.pdf", "contains": "Exam results 50 years" }]
+    },
+    {
+      "id": "q02",
+      "type": "paraphrased",
+      "question": "How long does the university keep security camera recordings?",
+      "relevant": [{ "source": "retention-schedule-table.pdf", "contains": "CCTV footage 30 days" }]
+    },
+    {
+      "id": "q03",
+      "type": "paraphrased",
+      "question": "For how long are the documents of people who applied for a job stored?",
+      "relevant": [{ "source": "retention-schedule-table.pdf", "contains": "Job applications 6 months" }]
+    },
+    {
+      "id": "q04",
+      "type": "paraphrased",
+      "question": "What happens to records once their retention period is over?",
+      "relevant": [{ "source": "retention-schedule-table.pdf", "contains": "deleted or anonymised at the end of the retention period" }]
+    },
+    {
+      "id": "q05",
+      "type": "direct",
+      "question": "When must a personal data breach be notified to the supervisory authority?",
+      "relevant": [{ "source": "data-protection-policy.pdf", "contains": "notified to the supervisory authority within 72 hours" }]
+    },
+    {
+      "id": "q06",
+      "type": "paraphrased",
+      "question": "Are the people affected by a serious security incident told about it?",
+      "relevant": [{ "source": "data-protection-policy.pdf", "contains": "affected data subjects are also informed" }]
+    },
+    {
+      "id": "q07",
+      "type": "paraphrased",
+      "question": "Which role gives advice on impact assessments?",
+      "relevant": [{ "source": "data-protection-policy.pdf", "contains": "advises on data protection impact assessments" }]
+    },
+    {
+      "id": "q08",
+      "type": "paraphrased",
+      "question": "How often do employees have to redo their privacy training?",
+      "relevant": [{ "source": "data-protection-policy.pdf", "contains": "repeats it every two years" }]
+    },
+    {
+      "id": "q09",
+      "type": "paraphrased",
+      "question": "How quickly does someone get an answer after asking for a copy of their personal data?",
+      "relevant": [{ "source": "data-protection-policy.pdf", "contains": "answered within one month" }]
+    },
+    {
+      "id": "q10",
+      "type": "paraphrased",
+      "question": "Can the deadline for a complicated request from a data subject be extended, and by how much?",
+      "relevant": [{ "source": "data-protection-policy.pdf", "contains": "extended by two further months" }]
+    },
+    {
+      "id": "q11",
+      "type": "paraphrased",
+      "question": "Under what conditions can personal data be sent to countries outside Europe?",
+      "relevant": [{ "source": "data-protection-policy.pdf", "contains": "outside the European Economic Area" }]
+    },
+    {
+      "id": "q12",
+      "type": "direct",
+      "question": "What conditions must consent meet to be valid?",
+      "relevant": [{ "source": "data-protection-policy.pdf", "contains": "freely given, specific, informed and unambiguous" }]
+    },
+    {
+      "id": "q13",
+      "type": "paraphrased",
+      "question": "How long does it take to register that a person took back their consent?",
+      "relevant": [{ "source": "data-protection-policy.pdf", "contains": "withdrawal is recorded within two working days" }]
+    },
+    {
+      "id": "q14",
+      "type": "paraphrased",
+      "question": "Who signs off the data protection policy and which version is in force?",
+      "relevant": [
+        { "source": "data-protection-policy.pdf", "contains": "approved by the management board" },
+        { "source": "data-protection-policy.pdf", "contains": "current version is 3.2" }
+      ]
+    },
+    {
+      "id": "q15",
+      "type": "paraphrased",
+      "question": "Where are scanned enrolment forms stored without any access control?",
+      "relevant": [{ "source": "audit-report-two-columns.pdf", "contains": "shared drive without access restrictions" }]
+    },
+    {
+      "id": "q16",
+      "type": "paraphrased",
+      "question": "How many people in the IT department skipped the compulsory training?",
+      "relevant": [{ "source": "audit-report-two-columns.pdf", "contains": "twelve employees in IT" }]
+    },
+    {
+      "id": "q17",
+      "type": "direct",
+      "question": "What was the overall rating of the internal audit?",
+      "relevant": [{ "source": "audit-report-two-columns.pdf", "contains": "overall rating is satisfactory" }]
+    },
+    {
+      "id": "q18",
+      "type": "paraphrased",
+      "question": "What chatbot problem does retrieval-augmented generation help to reduce?",
+      "relevant": [{ "source": "en.wikipedia.org/wiki/Retrieval-augmented_generation", "contains": "reduce AI hallucinations" }]
+    },
+    {
+      "id": "q19",
+      "type": "paraphrased",
+      "question": "Why would a system combine keyword search with vector search?",
+      "relevant": [{ "source": "en.wikipedia.org/wiki/Retrieval-augmented_generation", "contains": "can miss key facts" }]
+    },
+    {
+      "id": "q20",
+      "type": "paraphrased",
+      "question": "What do you gain and lose with smaller or larger text pieces when indexing documents?",
+      "relevant": [{ "source": "en.wikipedia.org/wiki/Retrieval-augmented_generation", "contains": "Chunk size involves a trade-off" }]
+    },
+    {
+      "id": "q21",
+      "type": "paraphrased",
+      "question": "Which Wikipedia snapshot did the original RAG paper use as its knowledge source?",
+      "relevant": [{ "source": "arxiv.org/pdf/2005.11401", "contains": "December 2018 dump" }]
+    },
+    {
+      "id": "q22",
+      "type": "direct",
+      "question": "What is the difference between the RAG-Sequence and RAG-Token models?",
+      "relevant": [
+        { "source": "arxiv.org/pdf/2005.11401", "contains": "RAG-Sequence model uses the same retrieved document" },
+        { "source": "arxiv.org/pdf/2005.11401", "contains": "draw a different latent document for each target token" }
+      ]
+    },
+    {
+      "id": "q23",
+      "type": "paraphrased",
+      "question": "Which pretrained sequence-to-sequence model produces the answers in the RAG paper?",
+      "relevant": [{ "source": "arxiv.org/pdf/2005.11401", "contains": "We use BART-large" }]
+    },
+    {
+      "id": "q24",
+      "type": "paraphrased",
+      "question": "How can the knowledge of a retrieval-augmented model be updated without retraining it?",
+      "relevant": [
+        { "source": "arxiv.org/pdf/2005.11401", "contains": "Index hot-swapping" },
+        { "source": "en.wikipedia.org/wiki/Retrieval-augmented_generation", "contains": "rather than having to retrain the model" }
+      ]
+    },
+    {
+      "id": "q25",
+      "type": "direct",
+      "question": "How do I create an HNSW index for cosine distance in pgvector?",
+      "relevant": [{ "source": "github.com/pgvector/pgvector", "contains": "hnsw (embedding vector_cosine_ops)" }]
+    },
+    {
+      "id": "q26",
+      "type": "paraphrased",
+      "question": "What is the largest embedding size that the vector column type can index?",
+      "relevant": [{ "source": "github.com/pgvector/pgvector", "contains": "2,000 dimensions" }]
+    },
+    {
+      "id": "q27",
+      "type": "paraphrased",
+      "question": "Why does a query with a WHERE condition return fewer rows once an approximate index is added?",
+      "relevant": [
+        { "source": "github.com/pgvector/pgvector", "contains": "filtering is applied *after* the index is scanned" },
+        { "source": "github.com/pgvector/pgvector", "contains": "less results for a query after adding" }
+      ]
+    },
+    {
+      "id": "q28",
+      "type": "paraphrased",
+      "question": "Which setting makes HNSW searches more accurate at the cost of speed?",
+      "relevant": [{ "source": "github.com/pgvector/pgvector", "contains": "SET hnsw.ef_search" }]
+    },
+    {
+      "id": "q29",
+      "type": "direct",
+      "question": "Is replication supported by pgvector?",
+      "relevant": [{ "source": "github.com/pgvector/pgvector", "contains": "Is replication supported?" }]
+    },
+    {
+      "id": "q30",
+      "type": "paraphrased",
+      "question": "How can I stop the vectors of one customer from hurting search quality for other customers?",
+      "relevant": [{ "source": "github.com/pgvector/pgvector", "contains": "tenant isolation" }]
+    }
+  ]
+}

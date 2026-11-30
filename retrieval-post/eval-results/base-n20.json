@@ -1,0 +1,380 @@
+{
+  "goldenSet": "classpath:eval/golden-set.json",
+  "questions": 30,
+  "n": 20,
+  "reranker": {
+    "model_id": "BAAI/bge-reranker-base",
+    "model_sha": "2cfc18c9415c912f9d8155881c133215df768a70",
+    "version": "1.9.4"
+  },
+  "candidateRecall": 0.933,
+  "rerankFailures": 0,
+  "withoutRerank": {
+    "metrics": [
+      {
+        "k": 3,
+        "mrr": 0.672,
+        "recall": 0.833
+      },
+      {
+        "k": 5,
+        "mrr": 0.681,
+        "recall": 0.867
+      }
+    ],
+    "latencyMs": {
+      "p50": 52,
+      "p95": 65
+    }
+  },
+  "withRerank": {
+    "metrics": [
+      {
+        "k": 3,
+        "mrr": 0.639,
+        "recall": 0.833
+      },
+      {
+        "k": 5,
+        "mrr": 0.654,
+        "recall": 0.9
+      }
+    ],
+    "latencyMs": {
+      "p50": 2518,
+      "p95": 3923
+    },
+    "rerankMs": {
+      "p50": 2488,
+      "p95": 3891
+    }
+  },
+  "byType": {
+    "direct": {
+      "questions": 7,
+      "k": 5,
+      "mrrWithout": 0.833,
+      "mrrWith": 0.679,
+      "recallWithout": 1,
+      "recallWith": 0.857
+    },
+    "paraphrased": {
+      "questions": 23,
+      "k": 5,
+      "mrrWithout": 0.634,
+      "mrrWith": 0.646,
+      "recallWithout": 0.826,
+      "recallWith": 0.913
+    }
+  },
+  "markdown": [
+    "| Variant (N=20) | MRR@3 | recall@3 | MRR@5 | recall@5 | p50 ms | p95 ms |",
+    "|---------|------:|------:|------:|------:|------:|------:|",
+    "| vector order (no rerank) | 0.672 | 0.833 | 0.681 | 0.867 | 52 | 65 |",
+    "| reranked (BAAI/bge-reranker-base) | 0.639 | 0.833 | 0.654 | 0.900 | 2518 | 3923 |",
+    "",
+    "30 questions; a relevant chunk is in the top-20 for 28 of them; reranker failures: 0; reranker alone p50 2488 ms, p95 3891 ms"
+  ],
+  "details": [
+    {
+      "id": "q01",
+      "type": "direct",
+      "question": "How long are exam results kept?",
+      "rankWithout": 1,
+      "rankWith": 2,
+      "reranked": true,
+      "msWithout": 53,
+      "msWith": 1789
+    },
+    {
+      "id": "q02",
+      "type": "paraphrased",
+      "question": "How long does the university keep security camera recordings?",
+      "rankWithout": 4,
+      "rankWith": 2,
+      "reranked": true,
+      "msWithout": 33,
+      "msWith": 1342
+    },
+    {
+      "id": "q03",
+      "type": "paraphrased",
+      "question": "For how long are the documents of people who applied for a job stored?",
+      "rankWithout": 1,
+      "rankWith": 3,
+      "reranked": true,
+      "msWithout": 59,
+      "msWith": 1466
+    },
+    {
+      "id": "q04",
+      "type": "paraphrased",
+      "question": "What happens to records once their retention period is over?",
+      "rankWithout": 3,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 44,
+      "msWith": 1965
+    },
+    {
+      "id": "q05",
+      "type": "direct",
+      "question": "When must a personal data breach be notified to the supervisory authority?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 58,
+      "msWith": 1654
+    },
+    {
+      "id": "q06",
+      "type": "paraphrased",
+      "question": "Are the people affected by a serious security incident told about it?",
+      "rankWithout": 2,
+      "rankWith": 3,
+      "reranked": true,
+      "msWithout": 48,
+      "msWith": 2196
+    },
+    {
+      "id": "q07",
+      "type": "paraphrased",
+      "question": "Which role gives advice on impact assessments?",
+      "rankWithout": 1,
+      "rankWith": 2,
+      "reranked": true,
+      "msWithout": 56,
+      "msWith": 2919
+    },
+    {
+      "id": "q08",
+      "type": "paraphrased",
+      "question": "How often do employees have to redo their privacy training?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 46,
+      "msWith": 1370
+    },
+    {
+      "id": "q09",
+      "type": "paraphrased",
+      "question": "How quickly does someone get an answer after asking for a copy of their personal data?",
+      "rankWithout": 2,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 60,
+      "msWith": 2629
+    },
+    {
+      "id": "q10",
+      "type": "paraphrased",
+      "question": "Can the deadline for a complicated request from a data subject be extended, and by how much?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 44,
+      "msWith": 3054
+    },
+    {
+      "id": "q11",
+      "type": "paraphrased",
+      "question": "Under what conditions can personal data be sent to countries outside Europe?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 56,
+      "msWith": 1381
+    },
+    {
+      "id": "q12",
+      "type": "direct",
+      "question": "What conditions must consent meet to be valid?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 51,
+      "msWith": 1341
+    },
+    {
+      "id": "q13",
+      "type": "paraphrased",
+      "question": "How long does it take to register that a person took back their consent?",
+      "rankWithout": 1,
+      "rankWith": 2,
+      "reranked": true,
+      "msWithout": 65,
+      "msWith": 1370
+    },
+    {
+      "id": "q14",
+      "type": "paraphrased",
+      "question": "Who signs off the data protection policy and which version is in force?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 43,
+      "msWith": 1561
+    },
+    {
+      "id": "q15",
+      "type": "paraphrased",
+      "question": "Where are scanned enrolment forms stored without any access control?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 54,
+      "msWith": 1451
+    },
+    {
+      "id": "q16",
+      "type": "paraphrased",
+      "question": "How many people in the IT department skipped the compulsory training?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 54,
+      "msWith": 1604
+    },
+    {
+      "id": "q17",
+      "type": "direct",
+      "question": "What was the overall rating of the internal audit?",
+      "rankWithout": 2,
+      "rankWith": 4,
+      "reranked": true,
+      "msWithout": 52,
+      "msWith": 2294
+    },
+    {
+      "id": "q18",
+      "type": "paraphrased",
+      "question": "What chatbot problem does retrieval-augmented generation help to reduce?",
+      "rankWithout": 10,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 37,
+      "msWith": 3355
+    },
+    {
+      "id": "q19",
+      "type": "paraphrased",
+      "question": "Why would a system combine keyword search with vector search?",
+      "rankWithout": 2,
+      "rankWith": 5,
+      "reranked": true,
+      "msWithout": 36,
+      "msWith": 3277
+    },
+    {
+      "id": "q20",
+      "type": "paraphrased",
+      "question": "What do you gain and lose with smaller or larger text pieces when indexing documents?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 55,
+      "msWith": 3041
+    },
+    {
+      "id": "q21",
+      "type": "paraphrased",
+      "question": "Which Wikipedia snapshot did the original RAG paper use as its knowledge source?",
+      "rankWithout": null,
+      "rankWith": null,
+      "reranked": true,
+      "msWithout": 92,
+      "msWith": 2518
+    },
+    {
+      "id": "q22",
+      "type": "direct",
+      "question": "What is the difference between the RAG-Sequence and RAG-Token models?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 53,
+      "msWith": 2755
+    },
+    {
+      "id": "q23",
+      "type": "paraphrased",
+      "question": "Which pretrained sequence-to-sequence model produces the answers in the RAG paper?",
+      "rankWithout": null,
+      "rankWith": null,
+      "reranked": true,
+      "msWithout": 38,
+      "msWith": 2724
+    },
+    {
+      "id": "q24",
+      "type": "paraphrased",
+      "question": "How can the knowledge of a retrieval-augmented model be updated without retraining it?",
+      "rankWithout": 1,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 51,
+      "msWith": 3269
+    },
+    {
+      "id": "q25",
+      "type": "direct",
+      "question": "How do I create an HNSW index for cosine distance in pgvector?",
+      "rankWithout": 1,
+      "rankWith": 10,
+      "reranked": true,
+      "msWithout": 55,
+      "msWith": 3923
+    },
+    {
+      "id": "q26",
+      "type": "paraphrased",
+      "question": "What is the largest embedding size that the vector column type can index?",
+      "rankWithout": 2,
+      "rankWith": 3,
+      "reranked": true,
+      "msWithout": 52,
+      "msWith": 3627
+    },
+    {
+      "id": "q27",
+      "type": "paraphrased",
+      "question": "Why does a query with a WHERE condition return fewer rows once an approximate index is added?",
+      "rankWithout": 2,
+      "rankWith": 2,
+      "reranked": true,
+      "msWithout": 45,
+      "msWith": 3517
+    },
+    {
+      "id": "q28",
+      "type": "paraphrased",
+      "question": "Which setting makes HNSW searches more accurate at the cost of speed?",
+      "rankWithout": 6,
+      "rankWith": 3,
+      "reranked": true,
+      "msWithout": 42,
+      "msWith": 3135
+    },
+    {
+      "id": "q29",
+      "type": "direct",
+      "question": "Is replication supported by pgvector?",
+      "rankWithout": 3,
+      "rankWith": 1,
+      "reranked": true,
+      "msWithout": 53,
+      "msWith": 4342
+    },
+    {
+      "id": "q30",
+      "type": "paraphrased",
+      "question": "How can I stop the vectors of one customer from hurting search quality for other customers?",
+      "rankWithout": 2,
+      "rankWith": 3,
+      "reranked": true,
+      "msWithout": 45,
+      "msWith": 2836
+    }
+  ]
+}
