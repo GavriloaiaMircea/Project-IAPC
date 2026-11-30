@@ -1,0 +1,77 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: retrieval-pre
+  # Local runs read the shared .env from the project root (never committed).
+  config:
+    import: optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/${POSTGRES_DB:edupulse}
+    username: ${POSTGRES_USER:edupulse}
+    password: ${POSTGRES_PASSWORD:}
+  ai:
+    model:
+      chat: none
+      embedding: ollama
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      init:
+        pull-model-strategy: when_missing
+      embedding:
+        options:
+          model: ${EMBEDDING_MODEL:nomic-embed-text}
+    # Same table and settings as the ingestion services. This service only reads:
+    # the table is created by ingest-static, so the schema is never touched here.
+    vectorstore:
+      pgvector:
+        initialize-schema: false
+        table-name: vector_store
+        dimensions: ${EMBEDDING_DIMENSIONS:768}
+        index-type: hnsw
+        distance-type: cosine_distance
+
+app:
+  search:
+    default-top-k: ${APP_SEARCH_DEFAULT_K:5}
+    max-top-k: ${APP_SEARCH_MAX_K:20}
+    max-query-length: ${APP_SEARCH_MAX_QUERY_LENGTH:1000}
+    # Chunks with a lower similarity (1 - cosine distance) are not returned. 0 keeps every
+    # chunk (e.g. when the reranker of S4T1 needs a full top-N). Measured value, see README.
+    min-score: ${APP_SEARCH_MIN_SCORE:0.5}
+    # Query validation: letters needed after normalization, and greetings / small talk.
+    # A query made ONLY of these words or phrases is rejected ("salut, ce faci?"), a question
+    # that contains them is accepted. Matched ignoring case and diacritics.
+    min-query-letters: ${APP_SEARCH_MIN_QUERY_LETTERS:3}
+    small-talk:
+      - salut
+      - salutare
+      - buna
+      - buna ziua
+      - buna seara
+      - hei
+      - ce faci
+      - ce mai faci
+      - multumesc
+      - mersi
+      - pa
+      - hello
+      - hi
+      - hey
+      - how are you
+      - whats up
+      - good morning
+      - thanks
+      - thank you
+      - bye
+      - ok
+      - okay
+      - test
+      - testing
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

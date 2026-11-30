@@ -15,12 +15,13 @@
     <version>0.0.1-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>EduPulse AI</name>
-    <description>IAPC project - Epic 1 RAG: static and dynamic ingestion</description>
+    <description>IAPC project - Epic 1 RAG: static and dynamic ingestion, filtered retrieval</description>
 
     <modules>
         <module>ingest-common</module>
         <module>ingest-static</module>
         <module>ingest-dynamic</module>
+        <module>retrieval-pre</module>
     </modules>
 
     <properties>
